@@ -1,0 +1,3 @@
+[submodule "examples/pcb_kipida_tests"]
+	path = examples/pcb_kipida_tests
+	url = https://github.com/raquenaengineering/pcb_kipida_tests.git

@@ -5,9 +5,6 @@
 		},
 		{
 			"path": "../../cb/pcb/pcb_can_linear_motor_driver"
-		},
-		{
-			"path": "../../pcb/pcb_kipida_tests"
 		}
 	],
 	"settings": {}
