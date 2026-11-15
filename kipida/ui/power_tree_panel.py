@@ -7,9 +7,11 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from kipida.core.auto_loads import ComponentOnRail, classify, is_ground
 from kipida.core.config_manager import load_config, save_config
 from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
 from kipida.kicad.discovery import NetDiscoverer
+from kipida.ui.auto_loads_dialog import AutoLoadsDialog
 from kipida.ui.component_selector import ComponentSelectorDialog, pad_name
 from kipida.ui.regulator_dialog import RegulatorDialog
 
@@ -52,6 +54,7 @@ class PowerTreePanel(QWidget):
 
         self.rails = []  # List[PowerRail]
         self.active_rail = None
+        self.default_ic_current = 0.010  # A, for auto-added IC loads (remembered between uses)
 
         self._init_ui()
 
@@ -108,9 +111,12 @@ class PowerTreePanel(QWidget):
         h_act = QHBoxLayout()
         self.btn_add_src = QPushButton("+ Source")
         self.btn_add_load = QPushButton("+ Load")
+        self.btn_auto_loads = QPushButton("Auto-add loads…")
+        self.btn_auto_loads.setToolTip("Propose loads for every component on this rail that is not yet "
+                                       "a source, load or regulator, and review them before adding")
         self.btn_add_reg = QPushButton("+ Regulator")
         self.btn_del_comp = QPushButton("- Remove")
-        for b in (self.btn_add_src, self.btn_add_load, self.btn_add_reg, self.btn_del_comp):
+        for b in (self.btn_add_src, self.btn_add_load, self.btn_auto_loads, self.btn_add_reg, self.btn_del_comp):
             h_act.addWidget(b)
         h_act.addStretch(1)
         dv.addLayout(h_act)
@@ -127,6 +133,7 @@ class PowerTreePanel(QWidget):
 
         self.btn_add_src.clicked.connect(lambda: self.on_add_component("SOURCE"))
         self.btn_add_load.clicked.connect(lambda: self.on_add_component("LOAD"))
+        self.btn_auto_loads.clicked.connect(self.on_auto_add_loads)
         self.btn_add_reg.clicked.connect(self.on_add_regulator)
         self.btn_del_comp.clicked.connect(self.on_del_component)
         self.comp_list.itemActivated.connect(lambda _item, _col: self.on_edit_component())
@@ -259,6 +266,55 @@ class PowerTreePanel(QWidget):
                 self.active_rail.add_source(UnifiedSource(ref, pads))
             else:
                 self.active_rail.add_load(UnifiedLoad(ref, val, pads))
+            self.refresh_comp_list()
+        dlg.deleteLater()
+
+    def _assigned_pads(self, rail):
+        """'REF-PAD' strings already used on this rail by sources, loads or regulators."""
+        used = set()
+        for src in rail.sources:
+            used.update(f"{src.component_ref.ref_des}-{p}" for p in src.pad_names)
+        for load in rail.loads:
+            used.update(f"{load.component_ref.ref_des}-{p}" for p in load.pad_names)
+        for r in self.rails:
+            for reg in r.child_regulators:
+                if reg.input_rail_name == rail.net_name:
+                    used.update(f"{reg.input_ref_des}-{p}" for p in reg.input_pad_names)
+                if reg.output_rail_name == rail.net_name:
+                    used.update(f"{reg.output_ref_des}-{p}" for p in reg.output_pad_names)
+        return used
+
+    def on_auto_add_loads(self):
+        if not self.active_rail:
+            return
+        rail = self.active_rail
+        if is_ground(rail.net_name) or not rail.nominal_voltage:
+            QMessageBox.information(
+                self, "Auto-add loads",
+                f"{rail.net_name} is a ground / 0 V rail. Every component connects to it and its "
+                "currents are return currents, so loads are not proposed automatically here.")
+            return
+
+        used = self._assigned_pads(rail)
+        components = []
+        for c in self.discoverer.get_component_details(rail.net_name):
+            free = [p for p in c.rail_pads if f"{c.ref}-{p}" not in used]
+            if free:
+                components.append(ComponentOnRail(c.ref, c.value, free, c.other_nets))
+        if not components:
+            QMessageBox.information(self, "Auto-add loads",
+                                    "Every component on this rail is already a source, load or regulator.")
+            return
+
+        proposals = classify(components, rail.nominal_voltage, self.default_ic_current)
+        dlg = AutoLoadsDialog(self, rail.net_name, rail.nominal_voltage, proposals, self.default_ic_current)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.default_ic_current = dlg.spin_default.value()
+            added = dlg.selected_loads()
+            for ref, pads, amps in added:
+                rail.add_load(UnifiedLoad(ComponentRef(ref), amps, pads))
+            total = sum(a for _r, _p, a in added)
+            self.log(f"Auto-added {len(added)} load(s) on {rail.net_name}, total {total:.4g} A")
             self.refresh_comp_list()
         dlg.deleteLater()
 

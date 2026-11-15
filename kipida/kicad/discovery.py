@@ -274,6 +274,49 @@ class NetDiscoverer:
                 
         return components
 
+    def get_component_details(self, net_name):
+        """Components with a pad on net_name, for load proposals.
+
+        Returns a list of kipida.core.auto_loads.ComponentOnRail: reference,
+        value, the pad numbers on this net, and the nets of the other pads.
+        """
+        from kipida.core.auto_loads import ComponentOnRail
+
+        def board_items(attr_name):
+            if hasattr(self.board, attr_name):
+                return getattr(self.board, attr_name)
+            method_name = f"get_{attr_name}"
+            if hasattr(self.board, method_name):
+                try:
+                    return getattr(self.board, method_name)()
+                except Exception:
+                    pass
+            return []
+
+        out = []
+        for fp in board_items('footprints'):
+            ref = self._get_val(fp, 'reference', self._get_val(fp, 'ref_des', ''))
+            if not ref:
+                ref = self._get_val(self._get_val(self._get_val(fp, 'reference_field'), 'text'), 'value', '')
+            if not ref:
+                continue
+            value = self._get_val(self._get_val(self._get_val(fp, 'value_field'), 'text'), 'value', '') or ''
+
+            pads = self._get_val(fp, 'pads')
+            if pads is None:
+                pads = self._get_val(self._get_val(fp, 'definition'), 'pads', [])
+            rail_pads, other_nets = [], []
+            for pad in pads:
+                p_net = self._get_val(self._get_val(pad, 'net'), 'name', "")
+                p_num = str(self._get_val(pad, 'number', self._get_val(pad, 'name', '')) or '')
+                if p_net == net_name:
+                    rail_pads.append(p_num)
+                elif p_net:
+                    other_nets.append(p_net)
+            if rail_pads:
+                out.append(ComponentOnRail(ref, str(value), rail_pads, other_nets))
+        return out
+
     def get_all_net_names(self):
         """
         Returns a set of all unique net names found on the board.
