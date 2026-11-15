@@ -18,18 +18,97 @@ except ImportError:
     Point = box = None
 
 
-def copper_mask(geometry, xv, yv):
-    """Boolean grid (same shape as xv/yv): True where a grid point lies on copper.
+# Faces with less copper than this fraction are treated as empty (slivers).
+MIN_FACE_FRACTION = 1e-3
 
-    One vectorised Shapely test for the whole layer. Holes (clearances, antipads,
-    thermal-relief gaps) are correctly excluded. The previous matplotlib
-    path test treated holes as copper and re-scanned the whole grid for every
-    separate copper piece (minutes on large nets). The tiny buffer keeps points
-    lying exactly on a copper edge.
+# Via / through-hole barrel plating thickness.
+BARREL_PLATING_MM = 0.025
+# Nodes inside a drill circle are tied to the barrel with this many times the
+# layer's sheet conductance: effectively one potential, without making the
+# matrix badly conditioned.
+BARREL_TIE_FACTOR = 1e4
+
+
+def _polygon_edges(geometry):
+    """All boundary segments (outer rings and holes) as arrays x0, y0, x1, y1."""
+    parts = shapely.get_parts(shapely.get_parts(geometry))
+    polys = parts[shapely.get_type_id(parts) == 3]
+    if len(polys) == 0:
+        return (np.empty(0),) * 4
+    rings = shapely.get_rings(polys)                 # outer ring and holes of every polygon
+    coords, idx = shapely.get_coordinates(rings, return_index=True)
+    same = idx[:-1] == idx[1:]
+    a, b = coords[:-1][same], coords[1:][same]
+    return a[:, 0], a[:, 1], b[:, 0], b[:, 1]
+
+
+def _face_coverage(ax, ay, bx, by, c0, n_lines, w0, n_win, h):
+    """Copper fraction of the grid faces lying on the lines c = c0 + k*h (k < n_lines).
+
+    Scanline over the polygon edges (c: scan coordinate, w: coordinate along the
+    line). Each line is cut into the copper intervals between successive edge
+    crossings (even-odd rule; half-open vertex rule so no crossing is counted
+    twice). The intervals are then spread over the windows
+    [w0 + j*h, w0 + (j+1)*h], j < n_win. Returns an (n_lines, n_win) array in 0..1.
     """
-    region = geometry.buffer(1e-5)
-    shapely.prepare(region)
-    return shapely.contains_xy(region, xv, yv)
+    out = np.zeros((n_lines, n_win))
+    if n_lines <= 0 or len(ax) == 0:
+        return out
+    cs = c0 + np.arange(n_lines) * h
+    lo, hi = np.minimum(ax, bx), np.maximum(ax, bx)
+    ks = np.clip(np.floor((lo - c0) / h).astype(np.int64) - 1, 0, n_lines - 1)
+    ke = np.clip(np.ceil((hi - c0) / h).astype(np.int64) + 1, 0, n_lines - 1)
+    n = np.where(hi > lo, ke - ks + 1, 0)
+    e = np.repeat(np.arange(len(ax)), n)
+    k = ks[e] + (np.arange(len(e)) - np.repeat(np.cumsum(n) - n, n))
+    c = cs[k]
+    hit = (lo[e] <= c) & (c < hi[e])            # same floats for both edges at a vertex
+    e, k, c = e[hit], k[hit], c[hit]
+    if len(e) == 0:
+        return out
+    w = ay[e] + (c - ax[e]) * (by[e] - ay[e]) / (bx[e] - ax[e])
+    order = np.lexsort((w, k))
+    k, w = k[order], w[order]
+    # Pair crossings line by line: (1st, 2nd), (3rd, 4th), ...
+    first = np.searchsorted(k, k, side="left")
+    rank = np.arange(len(k)) - first
+    start = np.nonzero((rank % 2 == 0)[:-1] & (k[1:] == k[:-1]))[0]
+    lines, a, b = k[start], w[start], w[start + 1]
+    # Coverage C(m) = copper length below window boundary w0 + m*h, m = 0..n_win:
+    # sum of ramps (+ at interval start, - at interval end), built with cumulative sums.
+    pts = np.concatenate([a, b])
+    sign = np.concatenate([np.ones_like(a), -np.ones_like(b)])
+    rows = np.concatenate([lines, lines])
+    s = (pts - w0) / h
+    kp = np.clip(np.ceil(s).astype(np.int64), 0, n_win + 1)
+    width = n_win + 2
+    flat = rows * width + kp
+    slope = np.bincount(flat, weights=sign * h, minlength=n_lines * width).reshape(n_lines, width)
+    offset = np.bincount(flat, weights=-sign * h * s, minlength=n_lines * width).reshape(n_lines, width)
+    m = np.arange(n_win + 1)
+    cov = m * np.cumsum(slope, axis=1)[:, :n_win + 1] + np.cumsum(offset, axis=1)[:, :n_win + 1]
+    return np.clip(np.diff(cov, axis=1) / h, 0.0, 1.0)
+
+
+def face_fractions(geometry, x0, y0, nx, ny, h):
+    """Copper fraction of every grid face, for an (ny+1) x (nx+1) node grid at pitch h.
+
+    Finite-volume view: each node owns the h x h cell around it; two neighbours
+    are joined through the face between their cells, and the conductance of that
+    connection is proportional to the copper length on the face. So a track
+    counts with its real width, whatever the grid size or position (no rounding
+    to whole grid rows, no widening).
+
+    Returns (fh, fv):
+      fh[j, i]: face between nodes (j, i) and (j, i+1), shape (ny+1, nx)
+      fv[j, i]: face between nodes (j, i) and (j+1, i), shape (ny, nx+1)
+    """
+    ax, ay, bx, by = _polygon_edges(geometry)
+    # Faces of x-neighbours: vertical lines x = x0 + (i + 1/2) h, windows centred on the rows
+    fh = _face_coverage(ax, ay, bx, by, x0 + h / 2, nx, y0 - h / 2, ny + 1, h).T
+    # Faces of y-neighbours: horizontal lines y = y0 + (j + 1/2) h (swap the roles of x and y)
+    fv = _face_coverage(ay, ax, by, bx, y0 + h / 2, ny, x0 - h / 2, nx + 1, h)
+    return fh, fv
 
 class Mesh:
     """Resistive mesh: nodes on a regular grid per layer, plus the conductance
@@ -167,11 +246,6 @@ class Mesher:
         nx = int(math.ceil(width_mm / grid_size_mm))
         ny = int(math.ceil(height_mm / grid_size_mm))
         
-        x_coords = np.linspace(min_x, min_x + (nx * grid_size_mm), nx + 1)
-        y_coords = np.linspace(min_y, min_y + (ny * grid_size_mm), ny + 1)
-        
-        xv, yv = np.meshgrid(x_coords, y_coords) # shape (ny+1, nx+1)
-
         if self.debug:
             self._log(f"Grid setup: {nx+1}x{ny+1} points, bounds ({min_x:.1f},{min_y:.1f}) to ({max_x:.1f},{max_y:.1f})")
 
@@ -191,8 +265,17 @@ class Mesher:
             poly = geometry_by_layer[lid]
             if poly.is_empty: continue
             
-            mask_2d = copper_mask(poly, xv, yv)
-            
+            # Copper fraction of each face between neighbouring cells; a node exists
+            # where copper crosses at least one face of its cell.
+            fh, fv = face_fractions(poly, min_x, min_y, nx, ny, grid_size_mm)
+            right_mask = fh >= MIN_FACE_FRACTION
+            top_mask = fv >= MIN_FACE_FRACTION
+            mask_2d = np.zeros((ny + 1, nx + 1), dtype=bool)
+            mask_2d[:, :-1] |= right_mask
+            mask_2d[:, 1:] |= right_mask
+            mask_2d[:-1, :] |= top_mask
+            mask_2d[1:, :] |= top_mask
+
             # Assign Node IDs
             count_on_layer = np.count_nonzero(mask_2d)
             if count_on_layer > 0:
@@ -220,33 +303,22 @@ class Mesher:
                 copper_info = stackup.get('copper', {}).get(lid, {})
                 thick = copper_info.get('thickness_mm', 0.035)
                 rho = stackup.get('resistivity', 1.7e-5)
-                g_lat_val = thick / rho
-                
-                # Horizontal Neighbors (x, y) <-> (x+1, y)
-                # Check where node and right-neighbor both exist
-                
-                # mask_2d is boolean. node_grid has IDs.
-                # Valid H edges: mask[:, :-1] & mask[:, 1:]
-                
-                # Right neighbors
-                right_mask = mask_2d[:, :-1] & mask_2d[:, 1:]
+                # Sheet conductance x (face length / node distance) = t/rho x copper fraction
+                g_sheet = thick / rho
+
+                # x-neighbours (y, x) <-> (y, x+1)
                 if np.any(right_mask):
                     y_r, x_r = np.nonzero(right_mask)
-                    # Nodes at (y,x)
                     u_ids = node_grid[layer_map[lid], y_r, x_r]
-                    # Nodes at (y, x+1)
                     v_ids = node_grid[layer_map[lid], y_r, x_r + 1]
-                    mesh.add_edges(u_ids, v_ids, g_lat_val)
-                
-                # Vertical (Top) Neighbors (x, y) <-> (x, y+1)
-                top_mask = mask_2d[:-1, :] & mask_2d[1:, :]
+                    mesh.add_edges(u_ids, v_ids, g_sheet * fh[y_r, x_r])
+
+                # y-neighbours (y, x) <-> (y+1, x)
                 if np.any(top_mask):
                     y_t, x_t = np.nonzero(top_mask)
-                    # Nodes at (y, x)
                     u_ids = node_grid[layer_map[lid], y_t, x_t]
-                    # Nodes at (y+1, x)
                     v_ids = node_grid[layer_map[lid], y_t + 1, x_t]
-                    mesh.add_edges(u_ids, v_ids, g_lat_val)
+                    mesh.add_edges(u_ids, v_ids, g_sheet * fv[y_t, x_t])
 
             if self.debug:
                 self._log(f"  Layer {lid} vectorized mesh: {count_on_layer} nodes.")
@@ -297,21 +369,22 @@ class Mesher:
                             size = copper_size_mm(pad)
                             pad_mm = min(size) if size else None
                             drill_mm = drill_diameter_mm(pad, default=pad_mm)
-                            self._add_vertical_stack(mesh, pos,
-                                                    layers=layers,
-                                                    diameter=drill_mm or 0.0,
-                                                    stackup=stackup,
-                                                    search_diameter=max(pad_mm or 0.0, drill_mm or 0.0))
+                            self._add_barrel(mesh, pos, layers, drill_mm or 0.0,
+                                             max(pad_mm or 0.0, drill_mm or 0.0), stackup)
 
         return mesh
 
     def _calculate_vertical_g(self, layer_a, layer_b, stackup, diameter_mm):
-        """Conductance of a plated barrel between two layers. diameter_mm: drill diameter."""
+        """Conductance of a plated barrel between two layers. diameter_mm: drill diameter.
+
+        Barrel length runs from copper mid-plane to mid-plane: the dielectric in
+        between, half of each end layer and every copper layer crossed on the way.
+        """
         if layer_a == layer_b: return 1.0e9
-        plating_thick = 0.025
+        plating_thick = BARREL_PLATING_MM
         # Copper ring area: pi/4 * (d^2 - (d - 2t)^2) = pi * (d*t - t^2)
         area = math.pi * (diameter_mm * plating_thick - plating_thick**2)
-        if area <= 0: return 1000.0 
+        if area <= 0: return 1000.0
         rho = stackup.get('resistivity', 1.68e-5)
         h = 0
         l_min, l_max = min(layer_a, layer_b), max(layer_a, layer_b)
@@ -320,41 +393,77 @@ class Mesher:
             if sb[0] is not None and sb[1] is not None:
                 if min(sb) >= l_min and max(sb) <= l_max:
                     h += sub['thickness_mm']
-        if h <= 0: h = 0.5 
+        if h <= 0: h = 0.5
+        for lid, info in stackup.get('copper', {}).items():
+            t = info.get('thickness_mm', 0.035)
+            if lid in (l_min, l_max):
+                h += t / 2
+            elif l_min < lid < l_max:
+                h += t
         return area / (rho * h)
 
-    def _get_best_node_in_radius(self, mesh, x_mm, y_mm, layer, radius_mm):
-        """Find a node for the via/pad on the given layer."""
-        ix_center = int(round((x_mm - mesh.grid_origin[0]) / mesh.grid_step))
-        iy_center = int(round((y_mm - mesh.grid_origin[1]) / mesh.grid_step))
-        
-        # 1. Try exact center first
-        nid = mesh.node_map.get((ix_center, iy_center, layer))
-        if nid is not None:
-            return nid
-            
-        # 2. Try immediate 3x3 neighborhood (radius 1)
-        # This is essential for small vias on coarse grids.
-        for dx in [-1, 0, 1]:
-            for dy in [-1, 0, 1]:
-                if dx == 0 and dy == 0: continue
-                nid = mesh.node_map.get((ix_center + dx, iy_center + dy, layer))
-                if nid is not None:
-                    # Optional: Could check distance here, but first-found is usually fine
-                    # for discrete grid nodes. 
-                    return nid
-                    
-        # 3. For larger pads, try a wider search if needed
-        full_search_radius = int(np.ceil(radius_mm / mesh.grid_step))
-        if full_search_radius > 1:
-            for r in range(2, full_search_radius + 1):
-                for dx in range(-r, r + 1):
-                    for dy in range(-r, r + 1):
-                        if abs(dx) < r and abs(dy) < r: continue
-                        nid = mesh.node_map.get((ix_center + dx, iy_center + dy, layer))
-                        if nid is not None:
-                            return nid
-        return None
+    def _barrel_nodes(self, mesh, x_mm, y_mm, layer, drill_r, search_r):
+        """Nodes where a plated barrel meets one layer.
+
+        Every node inside the drill circle (the barrel wall carries current all
+        round, so the whole circle is joined to it). On a grid coarser than the
+        drill: the node nearest the centre within search_r, or within one grid
+        step. Returns (nodes, hub) with hub the node nearest the centre, or
+        ([], None) if the layer has no copper there.
+        """
+        h = mesh.grid_step
+        ox, oy = mesh.grid_origin
+        reach = max(drill_r, search_r, h * 1.5)
+        n = int(math.ceil(reach / h)) + 1
+        cx, cy = int(round((x_mm - ox) / h)), int(round((y_mm - oy) / h))
+        inside, nearest, best = [], None, None
+        for ix in range(cx - n, cx + n + 1):
+            for iy in range(cy - n, cy + n + 1):
+                nid = mesh.node_map.get((ix, iy, layer))
+                if nid is None:
+                    continue
+                d = math.hypot(ox + ix * h - x_mm, oy + iy * h - y_mm)
+                if d <= drill_r + 1e-9:
+                    inside.append(nid)
+                if d <= reach + 1e-9 and (best is None or d < best):
+                    nearest, best = nid, d
+        if inside:
+            return inside, min(inside, key=lambda k: math.hypot(mesh.node_coords[k][0] - x_mm,
+                                                                mesh.node_coords[k][1] - y_mm))
+        return ([nearest], nearest) if nearest is not None else ([], None)
+
+    def _add_barrel(self, mesh, pos, layers, drill_mm, pad_mm, stackup):
+        """Plated barrel (via or through-hole pad) through the given copper layers.
+
+        On each layer the nodes inside the drill circle are tied to one hub node
+        (the barrel is a copper cylinder: practically one potential all round),
+        and consecutive layers' hubs are joined by the barrel resistance. Before,
+        each layer was joined at a single grid point, so all the current was
+        forced through one node: the via resistance grew without limit as the
+        grid was refined (E1 on the validation board: +25 % at 0.1 mm, +37 % at
+        0.025 mm).
+        """
+        if layers is None or len(layers) == 0:
+            layers = stackup['copper'].keys()
+        x_mm, y_mm = to_mm(pos.x), to_mm(pos.y)
+        hubs = []
+        for lid in sorted(layers):
+            nodes, hub = self._barrel_nodes(mesh, x_mm, y_mm, lid, drill_mm / 2.0, pad_mm / 2.0)
+            if hub is None:
+                continue
+            others = [k for k in nodes if k != hub]
+            if others:
+                t = stackup.get('copper', {}).get(lid, {}).get('thickness_mm', 0.035)
+                g_tie = BARREL_TIE_FACTOR * t / stackup.get('resistivity', 1.68e-5)
+                mesh.add_edges([hub] * len(others), others, g_tie)
+            hubs.append(hub)
+
+        if self.debug and len(hubs) < 2:
+            self._log(f"      [VIA] Failed to connect layers @ ({x_mm:.2f}, {y_mm:.2f}): found nodes on layers {[mesh.node_coords[n][2] for n in hubs]}")
+
+        for nid_a, nid_b in zip(hubs, hubs[1:]):
+            la, lb = mesh.node_coords[nid_a][2], mesh.node_coords[nid_b][2]
+            mesh.add_edge_direct(nid_a, nid_b, self._calculate_vertical_g(la, lb, stackup, drill_mm))
 
     def _add_vertical_link(self, mesh, via, stackup):
         """Adds vertical connectivity for a via."""
@@ -380,53 +489,9 @@ class Mesher:
              
         if not pos: return
 
-        x_mm, y_mm = to_mm(pos.x), to_mm(pos.y)
-        # Search for mesh nodes over the via pad; barrel resistance from the drill
+        # Barrel resistance from the drill; fallback node search over the via pad
         pad_mm = copper_diameter_mm(via, default=0.6)
         drill_mm = drill_diameter_mm(via, default=pad_mm)
-        radius_mm = pad_mm / 2.0
-        
-        nodes_in_stack = []
-        # Sort layers to ensure vertical sequence
-        sorted_via_layers = sorted(list(layers))
-        for lid in sorted_via_layers:
-            nid = self._get_best_node_in_radius(mesh, x_mm, y_mm, lid, radius_mm)
-            if nid is not None:
-                nodes_in_stack.append(nid)
-        
-        if self.debug and len(nodes_in_stack) < 2:
-            self._log(f"      [VIA] Failed to connect layers @ ({x_mm:.2f}, {y_mm:.2f}): found nodes on layers {[mesh.node_coords[n][2] for n in nodes_in_stack]}")
-
-        for i in range(len(nodes_in_stack) - 1):
-            nid_a = nodes_in_stack[i]
-            nid_b = nodes_in_stack[i+1]
-            la = mesh.node_coords[nid_a][2]
-            lb = mesh.node_coords[nid_b][2]
-            g_via = self._calculate_vertical_g(la, lb, stackup, drill_mm)
-            mesh.add_edge_direct(nid_a, nid_b, g_via)
-
-    def _add_vertical_stack(self, mesh, pos, layers, diameter, stackup, search_diameter=None):
-        """Connect a through-hole pad across layers. diameter: drill (barrel) size."""
-        if layers is None or len(layers) == 0:
-            layers = sorted(stackup['copper'].keys())
-        else:
-             layers = sorted(list(layers))
-
-        x_mm, y_mm = to_mm(pos.x), to_mm(pos.y)
-        radius_mm = (search_diameter or diameter) / 2.0
-        
-        nodes_in_stack = []
-        for layer in layers:
-            nid = self._get_best_node_in_radius(mesh, x_mm, y_mm, layer, radius_mm)
-            if nid is not None:
-                nodes_in_stack.append(nid)
-                
-        for i in range(len(nodes_in_stack) - 1):
-            nid_a = nodes_in_stack[i]
-            nid_b = nodes_in_stack[i+1]
-            la = mesh.node_coords[nid_a][2]
-            lb = mesh.node_coords[nid_b][2]
-            g_via = self._calculate_vertical_g(la, lb, stackup, diameter)
-            mesh.add_edge_direct(nid_a, nid_b, g_via)
+        self._add_barrel(mesh, pos, layers, drill_mm, pad_mm, stackup)
 
 

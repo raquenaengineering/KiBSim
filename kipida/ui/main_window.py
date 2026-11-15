@@ -225,7 +225,7 @@ class MainWindow(QMainWindow):
         rv = QVBoxLayout(results_page)
         rv.setContentsMargins(0, 0, 0, 0)
         rv.addWidget(self.result_splitter, 1)
-        hint = QLabel("Keys:  R run   |   P stop   |   1-9 rail   |   ← / → view   |   C fit to canvas   |   F full screen (Esc to leave)")
+        hint = QLabel("Keys:  R run   |   P stop   |   1-9 / Tab rail   |   ← / → view   |   C fit to canvas   |   F full screen (Esc to leave)")
         hint.setEnabled(False)  # greyed-out hint text
         rv.addWidget(hint)
         self.tabs.addTab(results_page, "Results")
@@ -278,13 +278,18 @@ class MainWindow(QMainWindow):
             self._results_shortcuts.append(sc)
 
         add(Qt.Key.Key_C, self.fit_current_view)
-        add(Qt.Key.Key_F, self.toggle_full_screen)
         add(Qt.Key.Key_Left, lambda: self.step_view(-1))
         add(Qt.Key.Key_Right, lambda: self.step_view(+1))
+        add(Qt.Key.Key_Tab, lambda: self.step_rail(+1))
+        add(QKeySequence(Qt.Modifier.SHIFT | Qt.Key.Key_Backtab), lambda: self.step_rail(-1))
+        add(QKeySequence(Qt.Modifier.SHIFT | Qt.Key.Key_Tab), lambda: self.step_rail(-1))
         for n in range(1, 10):
             add(Qt.Key.Key_0 + n, lambda n=n: self.select_rail(n - 1))
 
-        # Esc leaves full screen from anywhere
+        # Full screen (F) and leaving it (Esc) work on every tab. Text fields keep
+        # the letter while typing (Qt gives a focused line edit priority).
+        full = QShortcut(QKeySequence(Qt.Key.Key_F), self)
+        full.activated.connect(self.toggle_full_screen)
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.activated.connect(lambda: self.isFullScreen() and self.showNormal())
 
@@ -316,6 +321,10 @@ class MainWindow(QMainWindow):
         view = self._current_rail_view()
         if view:
             view.step_view(delta)
+
+    def step_rail(self, delta):
+        """Next/previous rail (Tab / Shift+Tab), keeping the view; nothing past the first/last."""
+        self.select_rail(self.results_tabs.currentIndex() + delta)
 
     def select_rail(self, index):
         """Show rail number index+1, keeping the same view (e.g. F.Cu) if it has one."""

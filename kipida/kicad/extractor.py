@@ -25,9 +25,11 @@ except ImportError:
 def to_mm(val_nm):
     return val_nm / 1e6
 
-# Tracks and vias are widened by this much on each side so that thin copper
-# still covers mesh grid points.
-TRACK_SAFETY_BUFFER_MM = 0.05
+# Tracks and vias used to be widened by 0.05 mm on each side so that thin copper
+# still covered mesh grid points. That made every track too wide (a 0.5 mm track
+# by 20 %). The mesher now weights each connection by the real copper on the face
+# between grid cells, so thin copper is meshed at its true width without padding.
+TRACK_SAFETY_BUFFER_MM = 0.0
 
 # kipy PadStackShape values (KiCad 9/10 protobuf API)
 PAD_SHAPE_CIRCLE = 1

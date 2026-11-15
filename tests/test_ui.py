@@ -251,13 +251,44 @@ class TestShortcuts(unittest.TestCase):
         self.press(Qt.Key.Key_Escape)
         self.assertFalse(self.win.isFullScreen())
 
-    def test_keys_inactive_outside_results_tab(self):
+    def test_tab_steps_rails_keeping_view(self):
+        self.press(Qt.Key.Key_Right)
+        self.assertEqual(self.rail_and_view(), (0, "F.Cu"))
+        self.press(Qt.Key.Key_Tab)
+        self.assertEqual(self.rail_and_view(), (1, "F.Cu"))
+        self.press(Qt.Key.Key_Tab)                     # last rail: ignored, no wrap-around
+        self.assertEqual(self.rail_and_view(), (1, "F.Cu"))
+        self.QTest.keyClick(self.win.results_tabs, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+        app.processEvents()
+        self.assertEqual(self.rail_and_view(), (0, "F.Cu"))
+
+    def test_results_keys_inactive_outside_results_tab(self):
         self.win.tabs.setCurrentIndex(self.win.TAB_CONFIG)
         app.processEvents()
         self.press(Qt.Key.Key_2)
-        self.press(Qt.Key.Key_F)
+        self.press(Qt.Key.Key_Tab)
         self.assertEqual(self.win.results_tabs.currentIndex(), 0)
+
+    def test_full_screen_works_on_every_tab(self):
+        for tab in (self.win.TAB_CONFIG, self.win.TAB_RESULTS, self.win.TAB_LOG):
+            self.win.tabs.setCurrentIndex(tab)
+            app.processEvents()
+            self.press(Qt.Key.Key_F)
+            self.assertTrue(self.win.isFullScreen(), tab)
+            self.press(Qt.Key.Key_F)
+            self.assertFalse(self.win.isFullScreen(), tab)
+
+    def test_f_typed_in_a_text_field_stays_text(self):
+        from kipida.core.models import PowerRail
+        self.win.tabs.setCurrentIndex(self.win.TAB_CONFIG)
+        self.win.power_tree.rails = [PowerRail("+5V", 5.0)]
+        self.win.power_tree._populate_rail_list(0)
+        field = self.win.power_tree.txt_voltage
+        field.setFocus()
+        self.QTest.keyClicks(field, "f")
+        app.processEvents()
         self.assertFalse(self.win.isFullScreen())
+        self.assertTrue(field.text().endswith("f"))
 
 
 class TestFit3D(unittest.TestCase):

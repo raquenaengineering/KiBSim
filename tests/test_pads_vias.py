@@ -194,7 +194,8 @@ class TestVias(unittest.TestCase):
                     if u != v and mesh.node_coords[u][2] != mesh.node_coords[v][2]]
         self.assertTrue(vertical)
         t, d = 0.025, 0.3
-        expected = math.pi * (d * t - t * t) / (1.68e-5 * 1.5)  # plated barrel of the 0.3 mm drill
+        length = 1.5 + 0.035 / 2 + 0.035 / 2      # copper mid-plane to mid-plane
+        expected = math.pi * (d * t - t * t) / (1.68e-5 * length)  # plated barrel of the 0.3 mm drill
         self.assertAlmostEqual(-vertical[0], expected, delta=expected * 1e-6)
 
     def test_pth_barrel_resistance_uses_drill(self):
@@ -204,7 +205,7 @@ class TestVias(unittest.TestCase):
         vertical = [g for u, v, g in zip(mesh.G_coo_row, mesh.G_coo_col, mesh.G_coo_data)
                     if u != v and mesh.node_coords[u][2] != mesh.node_coords[v][2]]
         t, d = 0.025, 0.95
-        expected = math.pi * (d * t - t * t) / (1.68e-5 * 1.5)
+        expected = math.pi * (d * t - t * t) / (1.68e-5 * (1.5 + 0.035))
         self.assertAlmostEqual(-vertical[0], expected, delta=expected * 1e-6)  # not the old fixed 1000 S
 
 
