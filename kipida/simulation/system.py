@@ -15,6 +15,7 @@ import shapely
 from kipida.core.models import PowerRail, VoltageRegulator
 from kipida.kicad.extractor import GeometryExtractor
 from kipida.kicad.outline import extract_board_outline
+from kipida.simulation.grid_check import gap_warning, narrow_gaps
 from kipida.simulation.mesh import Mesher, Mesh
 from kipida.simulation.solver import Solver
 
@@ -49,6 +50,7 @@ class SystemResult:
     rails: Dict[str, RailResult] = field(default_factory=dict)  # in solve order
     elapsed_s: float = 0.0  # wall time of the whole run, incl. stackup and skipped rails
     board_outline: list = field(default_factory=list)  # Edge.Cuts polylines, (N, 2) arrays in mm
+    warnings: List[str] = field(default_factory=list)  # e.g. mesh step too coarse for the copper
 
 
 def format_timings(timings: Dict[str, float]) -> str:
@@ -308,6 +310,17 @@ class SystemSimulator:
             if not geo:
                 self.log(f"  Skipping {rail.net_name}: No geometry.")
                 continue
+
+            # A2. Mesh step vs. the gaps in the copper (narrower gaps may be bridged)
+            t = time.perf_counter()
+            for lid, poly in geo.items():
+                gaps = narrow_gaps(poly, grid_size_mm)
+                if gaps:
+                    name = stackup.get("copper", {}).get(lid, {}).get("name", str(lid))
+                    msg = gap_warning(rail.net_name, name, gaps, grid_size_mm)
+                    result.warnings.append(msg)
+                    self.log(f"  {msg}")
+            timings["check"] = time.perf_counter() - t
 
             t = time.perf_counter()
             mesher = Mesher(self.board, debug=debug, log_callback=self.log)

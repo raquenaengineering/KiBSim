@@ -108,7 +108,7 @@ class TestSystemSimulator(unittest.TestCase):
     def test_timings_recorded(self):
         result, _loads = self._run("LINEAR")
         for rail in result.rails.values():
-            self.assertEqual(list(rail.timings), ["geometry", "mesh", "setup", "solve"])
+            self.assertEqual(list(rail.timings), ["geometry", "check", "mesh", "setup", "solve"])
             self.assertTrue(all(t >= 0 for t in rail.timings.values()))
         self.assertGreaterEqual(result.elapsed_s, sum(r.elapsed_s for r in result.rails.values()))
         self.assertIn("solve", system.format_timings(result.rails["5V"].timings))

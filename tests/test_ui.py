@@ -184,6 +184,42 @@ def _two_rail_result():
     return result
 
 
+class TestLogColours(unittest.TestCase):
+    def test_levels_from_wording(self):
+        from kipida.ui.main_window import log_level
+        cases = {
+            "ERROR: No board object connected.": "error",
+            "System Solve Error: singular matrix": "error",
+            "Solver Exception: boom": "error",
+            "CRITICAL: Failed to create MainWindow": "error",
+            "Traceback (most recent call last):\n  File ...": "error",
+            "  WARNING: Source J1 pads ['1'] found NO mesh nodes!": "warning",
+            "  Warning: Island #2 (5 nodes) has no voltage source.": "warning",
+            "Processing Rail: +5V (Sources: 1, Loads: 2)": None,
+            "Building plots of the first rail...": None,
+        }
+        for msg, level in cases.items():
+            self.assertEqual(log_level(msg), level, msg)
+
+    def test_log_lines_coloured(self):
+        from kipida.ui.main_window import LOG_COLOURS, MainWindow
+        win = MainWindow(board_adapter=None, project=None)
+        try:
+            win.log_ctrl.clear()
+            for msg in ("plain line", "  WARNING: something odd", "ERROR: it broke", "plain again"):
+                win._append_log(msg)
+            doc = win.log_ctrl.document()
+            self.assertEqual(win.log_ctrl.toPlainText(),
+                             "plain line\n  WARNING: something odd\nERROR: it broke\nplain again")
+            colour = lambda i: doc.findBlockByNumber(i).begin().fragment().charFormat().foreground().color().name()
+            self.assertEqual(colour(1), LOG_COLOURS["warning"])
+            self.assertEqual(colour(2), LOG_COLOURS["error"])
+            self.assertNotIn(colour(0), LOG_COLOURS.values())
+            self.assertNotIn(colour(3), LOG_COLOURS.values())
+        finally:
+            win.close()
+
+
 class TestShortcuts(unittest.TestCase):
     def setUp(self):
         from PySide6.QtTest import QTest

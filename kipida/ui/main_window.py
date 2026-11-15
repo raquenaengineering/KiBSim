@@ -1,11 +1,12 @@
 import multiprocessing
 import queue
+import re
 import sys
 import time
 import traceback
 
 from PySide6.QtCore import QElapsedTimer, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel, QMainWindow,
     QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget,
@@ -32,6 +33,20 @@ class _StreamToLog:
 
     def flush(self):
         pass
+
+
+LOG_COLOURS = {"warning": "#e67e22", "error": "#d32f2f"}   # orange, red
+_ERROR_RE = re.compile(r"\b(error|critical|traceback|exception)\b", re.IGNORECASE)
+_WARNING_RE = re.compile(r"\bwarning\b", re.IGNORECASE)
+
+
+def log_level(msg):
+    """'error', 'warning' or None for a log message, from its wording."""
+    if _ERROR_RE.search(msg):
+        return "error"
+    if _WARNING_RE.search(msg):
+        return "warning"
+    return None
 
 
 class _LazyRailPage(QWidget):
@@ -390,7 +405,20 @@ class MainWindow(QMainWindow):
         self._log_signal.emit(str(msg))
 
     def _append_log(self, msg):
-        self.log_ctrl.appendPlainText(msg)
+        """Append one message; warnings in orange, errors in red (see log_level)."""
+        bar = self.log_ctrl.verticalScrollBar()
+        follow = bar.value() == bar.maximum()       # keep following the end unless scrolled up
+        fmt = QTextCharFormat()
+        colour = LOG_COLOURS.get(log_level(msg))
+        if colour:
+            fmt.setForeground(QColor(colour))
+        cursor = QTextCursor(self.log_ctrl.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if not self.log_ctrl.document().isEmpty():
+            cursor.insertBlock(QTextBlockFormat(), fmt)
+        cursor.insertText(msg, fmt)
+        if follow:
+            bar.setValue(bar.maximum())
 
     # -- simulation ---------------------------------------------------------
 
@@ -513,6 +541,8 @@ class MainWindow(QMainWindow):
         result = self.system_result
         txt = "System Simulation Results:\n==========================\n"
         txt += f"Simulation time: {result.elapsed_s:.2f} s\n\n"
+        for warning in getattr(result, "warnings", []):
+            txt += f"{warning}\n\n"
         for net, r in result.rails.items():
             txt += f"Rail: {net}\n"
             txt += f"  Range: {r.v_min:.4f} - {r.v_max:.4f} V\n"

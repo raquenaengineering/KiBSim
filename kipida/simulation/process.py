@@ -33,7 +33,8 @@ def slim_result(result: SystemResult) -> SystemResult:
     needs each node's grid position and voltage.
     """
     slim = SystemResult(stackup=result.stackup, solve_order=list(result.solve_order),
-                        elapsed_s=result.elapsed_s, board_outline=list(result.board_outline))
+                        elapsed_s=result.elapsed_s, board_outline=list(result.board_outline),
+                        warnings=list(result.warnings))
     for name, rail in result.rails.items():
         mesh = rail.mesh
         n = len(mesh.node_map)
