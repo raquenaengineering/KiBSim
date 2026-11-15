@@ -34,6 +34,32 @@ class _StreamToLog:
         pass
 
 
+class _LazyRailPage(QWidget):
+    """Tab page for one rail: its plots are built the first time the tab is shown.
+
+    Building every rail's 3D view and layer maps right after a run took longer
+    than the simulation itself on large boards (15 rails: 9.4 s of plots for
+    4.4 s of solving); now only the rail that is opened gets built.
+    """
+
+    def __init__(self, build, parent=None):
+        super().__init__(parent)
+        self._build = build
+        self.view = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+    def ensure_built(self):
+        if self.view is None:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self.view = self._build()
+            finally:
+                QApplication.restoreOverrideCursor()
+            self.layout().addWidget(self.view)
+        return self.view
+
+
 class SimulationWorker(QThread):
     """Runs the simulation in a separate process and relays its messages.
 
@@ -137,7 +163,6 @@ class MainWindow(QMainWindow):
         self.board = board_adapter
         self.project = project
         self.system_result = None
-        self.rail_views = []  # RailResultsWidget per solved rail
         self._worker = None
         self.simulation_target = None  # None = simulation.process.run_simulation (tests may replace)
         self.calibration = None        # timing model from the last completed run (see simulation.estimate)
@@ -218,6 +243,7 @@ class MainWindow(QMainWindow):
         self.result_text.setReadOnly(True)
         self.results_tabs = QTabWidget()
         highlight_active_tab(self.results_tabs, RAIL_TAB_COLOR)
+        self.results_tabs.currentChanged.connect(self._build_rail_tab)
         self.result_splitter.addWidget(self.result_text)
         self.result_splitter.addWidget(self.results_tabs)
         self.result_splitter.setSizes([100, 500])
@@ -309,8 +335,19 @@ class MainWindow(QMainWindow):
             sc.setEnabled(on_results)
 
     def _current_rail_view(self):
-        view = self.results_tabs.currentWidget()
-        return view if isinstance(view, RailResultsWidget) else None
+        page = self.results_tabs.currentWidget()
+        return page.ensure_built() if isinstance(page, _LazyRailPage) else None
+
+    def _build_rail_tab(self, index):
+        page = self.results_tabs.widget(index)
+        if isinstance(page, _LazyRailPage):
+            page.ensure_built()
+
+    @property
+    def rail_views(self):
+        """The rail views built so far (rails whose tab has been opened)."""
+        pages = (self.results_tabs.widget(i) for i in range(self.results_tabs.count()))
+        return [p.view for p in pages if isinstance(p, _LazyRailPage) and p.view is not None]
 
     def fit_current_view(self):
         view = self._current_rail_view()
@@ -420,7 +457,7 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
         plot_s = time.perf_counter() - t
         total_s = self._run_clock.elapsed() / 1000.0
-        summary = f"Simulation {result.elapsed_s:.2f} s | plots {plot_s:.2f} s | total {total_s:.2f} s"
+        summary = f"Simulation {result.elapsed_s:.2f} s | plots (1st rail) {plot_s:.2f} s | total {total_s:.2f} s"
         self.lbl_timing.setText(summary)
         self.log(summary)
 
@@ -460,14 +497,15 @@ class MainWindow(QMainWindow):
     # -- results ------------------------------------------------------------
 
     def _clear_results_tabs(self):
-        self.rail_views = []
         while self.results_tabs.count():
             page = self.results_tabs.widget(0)
             self.results_tabs.removeTab(0)
             page.deleteLater()
 
     def _on_drop_pct_changed(self, drop_pct):
-        """Re-colour existing plots live; no re-render or re-run needed."""
+        """Re-colour existing plots live; no re-render or re-run needed.
+
+        Rails not opened yet pick up the current value when they are built."""
         for view in self.rail_views:
             view.set_drop_pct(drop_pct)
 
@@ -486,13 +524,16 @@ class MainWindow(QMainWindow):
         if not result.rails:
             return
 
-        self.log("Building plots...")
-        drop_pct = self.spin_drop_pct.value()
+        self.log("Building plots of the first rail (the others when their tab is opened)...")
+
+        def builder(r):
+            return lambda: RailResultsWidget(r, result.stackup, self.spin_drop_pct.value(),
+                                             board_outline=result.board_outline)
+
+        # Adding the first tab makes it current, which builds it (currentChanged)
         for i, (rail_name, r) in enumerate(result.rails.items()):
-            view = RailResultsWidget(r, result.stackup, drop_pct, board_outline=result.board_outline)
-            self.rail_views.append(view)
             # Number the first 9 rails to match the 1-9 keys
-            self.results_tabs.addTab(view, f"{i + 1}: {rail_name}" if i < 9 else rail_name)
+            self.results_tabs.addTab(_LazyRailPage(builder(r)), f"{i + 1}: {rail_name}" if i < 9 else rail_name)
 
         self.tabs.setCurrentIndex(self.TAB_RESULTS)
 

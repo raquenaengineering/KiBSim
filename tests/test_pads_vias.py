@@ -13,7 +13,7 @@ import unittest
 
 from shapely.geometry import box
 
-from kipida.kicad.extractor import GeometryExtractor, TRACK_SAFETY_BUFFER_MM
+from kipida.kicad.extractor import GeometryExtractor
 from kipida.kicad.padstack import angle_degrees, copper_diameter_mm, drill_diameter_mm
 from kipida.simulation.mesh import Mesher
 from kipida.simulation.solver import Solver
@@ -183,7 +183,7 @@ class TestExactPadShapes(unittest.TestCase):
 class TestVias(unittest.TestCase):
     def test_via_copper_uses_padstack_diameter(self):
         geo = _extractor(Board(vias=[Via("+5V", 0, 0, pad=0.5)])).get_net_geometry("+5V")
-        r = 0.25 + TRACK_SAFETY_BUFFER_MM
+        r = 0.25  # via pad at its true diameter (no widening)
         self.assertAlmostEqual(geo[F_CU].area, math.pi * r * r, delta=0.01)
 
     def test_via_barrel_resistance_uses_drill(self):

@@ -251,6 +251,24 @@ class TestShortcuts(unittest.TestCase):
         self.press(Qt.Key.Key_Escape)
         self.assertFalse(self.win.isFullScreen())
 
+    def test_rail_plots_built_when_tab_opened(self):
+        tabs = self.win.results_tabs
+        built = lambda: [tabs.widget(i).view is not None for i in range(tabs.count())]
+        self.assertEqual(built(), [True, False])        # only the rail on show
+        self.assertEqual(len(self.win.rail_views), 1)
+        # A drop-% change before the second rail is opened is used when it is built
+        self.win.spin_drop_pct.setValue(12.0)
+        self.press(Qt.Key.Key_2)
+        self.assertEqual(built(), [True, True])
+        from kipida.ui.results_view import drop_levels
+        r = self.win.system_result.rails["+3V3"]
+        plot = self.win._current_rail_view().layer_plots[0]
+        self.assertEqual(tuple(round(v, 6) for v in plot.color_bar.levels()),
+                         tuple(round(v, 6) for v in drop_levels(r.v_max, 12.0, r.v_min)))
+        first = self.win.rail_views[0]
+        self.press(Qt.Key.Key_1)                        # built once, then reused
+        self.assertIs(self.win._current_rail_view(), first)
+
     def test_tab_steps_rails_keeping_view(self):
         self.press(Qt.Key.Key_Right)
         self.assertEqual(self.rail_and_view(), (0, "F.Cu"))

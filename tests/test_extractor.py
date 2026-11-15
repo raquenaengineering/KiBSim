@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from kipida.kicad.extractor import GeometryExtractor, TRACK_SAFETY_BUFFER_MM
+from kipida.kicad.extractor import GeometryExtractor
 
 
 class FakeNet:
@@ -53,8 +53,8 @@ class TestGeometryExtractor(unittest.TestCase):
         geo = self.extractor.get_net_geometry("TestNet")
 
         self.assertEqual(list(geo), [0])
-        # Rectangle plus round end caps, widened by the safety buffer on each side
-        half_width = 0.25 + TRACK_SAFETY_BUFFER_MM
+        # Rectangle plus round end caps, at the true width (no widening)
+        half_width = 0.25
         expected = 10 * (2 * half_width) + math.pi * half_width ** 2
         self.assertAlmostEqual(geo[0].area, expected, delta=0.01)
 

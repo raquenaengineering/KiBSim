@@ -25,12 +25,6 @@ except ImportError:
 def to_mm(val_nm):
     return val_nm / 1e6
 
-# Tracks and vias used to be widened by 0.05 mm on each side so that thin copper
-# still covered mesh grid points. That made every track too wide (a 0.5 mm track
-# by 20 %). The mesher now weights each connection by the real copper on the face
-# between grid cells, so thin copper is meshed at its true width without padding.
-TRACK_SAFETY_BUFFER_MM = 0.0
-
 # kipy PadStackShape values (KiCad 9/10 protobuf API)
 PAD_SHAPE_CIRCLE = 1
 PAD_SHAPE_OVAL = 3
@@ -367,11 +361,11 @@ class GeometryExtractor:
             
         # 1. Process Tracks
         tracks = self._get_board_items('tracks')
-        
-        # Buffer tracks slightly more than half-width so grid points are
-        # caught even if the track is very thin.
-        safety_buffer = TRACK_SAFETY_BUFFER_MM
-        
+
+        # Copper at its true width: no widening. The mesher weights each grid
+        # connection by the copper on the face between cells, so even tracks
+        # narrower than the grid step are meshed correctly.
+
         for track in tracks:
             net = self._get_val(track, 'net')
             t_net_name = self._get_val(net, 'name', "")
@@ -479,14 +473,14 @@ class GeometryExtractor:
                     
                 line = LineString(points)
                 # Cap style 1 (Round) is good for arcs
-                poly = line.buffer(width_mm / 2 + safety_buffer, cap_style=1)
+                poly = line.buffer(width_mm / 2, cap_style=1)
             else:
                 if p0 == p1:
                     # Circular pad (VIA-like track?)
-                    poly = Point(p0).buffer(width_mm / 2 + safety_buffer)
+                    poly = Point(p0).buffer(width_mm / 2)
                 else:
                     line = LineString([p0, p1])
-                    poly = line.buffer(width_mm / 2 + safety_buffer, cap_style=1)
+                    poly = line.buffer(width_mm / 2, cap_style=1)
             
             if is_copper(layer):
                 add_shape(layer, poly)
@@ -505,7 +499,7 @@ class GeometryExtractor:
             y_mm = to_mm(self._get_val(pos, 'y', 0))
             
             width_mm = copper_diameter_mm(via, default=0.6)  # via pad (annular ring) diameter
-            poly = Point(x_mm, y_mm).buffer(width_mm / 2 + safety_buffer)
+            poly = Point(x_mm, y_mm).buffer(width_mm / 2)
             
             # Vias exist on all layers in their pair (usually through-all)
             layers = self._get_val(via, 'layers')
