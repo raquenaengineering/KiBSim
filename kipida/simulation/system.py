@@ -4,9 +4,13 @@ Solves every rail in dependency order (leaves first) so that the current drawn
 by downstream regulators is known before the rail feeding them is solved.
 Previously this lived in the wx main dialog's ``on_run`` handler.
 """
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
+
+import numpy as np
+import shapely
 
 from kipida.core.models import PowerRail, VoltageRegulator
 from kipida.kicad.extractor import GeometryExtractor
@@ -103,6 +107,44 @@ def regulator_input_current(reg: VoltageRegulator, output_current: float,
     return output_current
 
 
+def nodes_in_polygon(mesh: Mesh, layer, polygon) -> List[int]:
+    """Mesh nodes of `layer` whose grid points lie inside `polygon` (mm)."""
+    x0, y0 = mesh.grid_origin
+    step = mesh.grid_step
+    minx, miny, maxx, maxy = polygon.bounds
+    i = np.arange(max(0, math.floor((minx - x0) / step)), math.ceil((maxx - x0) / step) + 1)
+    j = np.arange(max(0, math.floor((miny - y0) / step)), math.ceil((maxy - y0) / step) + 1)
+    if i.size == 0 or j.size == 0:
+        return []
+    ii, jj = np.meshgrid(i, j)
+    region = polygon.buffer(1e-5)  # include points exactly on the edge, as the mesher does
+    shapely.prepare(region)
+    inside = shapely.contains_xy(region, x0 + ii * step, y0 + jj * step)
+    found = []
+    for xi, yi in zip(ii[inside].tolist(), jj[inside].tolist()):
+        nid = mesh.node_map.get((xi, yi, layer))
+        if nid is not None:
+            found.append(nid)
+    return found
+
+
+def nearest_node(mesh: Mesh, x_mm, y_mm, layer, radius_mm):
+    """Closest mesh node of `layer` to (x, y) within radius_mm, or None."""
+    x0, y0 = mesh.grid_origin
+    step = mesh.grid_step
+    cx, cy = (x_mm - x0) / step, (y_mm - y0) / step
+    r = max(1, math.ceil(radius_mm / step))
+    best, best_d = None, None
+    for xi in range(int(round(cx)) - r, int(round(cx)) + r + 1):
+        for yi in range(int(round(cy)) - r, int(round(cy)) + r + 1):
+            nid = mesh.node_map.get((xi, yi, layer))
+            if nid is not None:
+                d = (xi - cx) ** 2 + (yi - cy) ** 2
+                if best_d is None or d < best_d:
+                    best, best_d = nid, d
+    return best if best_d is not None and best_d * step * step <= radius_mm ** 2 else None
+
+
 def _get_val(obj, attr_name, default=None):
     """Robustly get attribute value from a kipy object (property or getter)."""
     if obj is None:
@@ -188,43 +230,38 @@ class SystemSimulator:
                 self.log(f"  No pads found for {ref_des} matching {pad_names}")
             return []
 
-        origin = mesh.grid_origin
-        gs = mesh.grid_step
-
+        # Each pad only touches the mesh on its own copper layers, and over its whole
+        # copper area (exact outline from KiCad, like the geometry extraction).
+        extractor = self._get_extractor()
+        copper = set(extractor.get_board_stackup()['copper'])
+        net_pads = []
         for p in target_pads:
-            pos = _get_val(p, 'position')
-            if not pos:
-                continue
+            layers = [lid for lid in extractor._pad_layers(p) if lid in copper]
+            if layers:
+                net_pads.append((p, layers))
+            elif debug:
+                self.log(f"  Pad {ref_des}.{_get_val(p, 'number', '?')} has no copper layer in the stackup.")
 
-            px, py = 0, 0
-            if hasattr(pos, 'x') and hasattr(pos, 'y'):
-                px = _get_val(pos, 'x', 0)
-                py = _get_val(pos, 'y', 0)
-            elif hasattr(pos, '__getitem__'):
-                px, py = pos[0], pos[1]
+        for lid, poly in extractor._pad_polygons(net_pads):
+            found = nodes_in_polygon(mesh, lid, poly)
+            if not found:
+                # Pad smaller than the mesh step: use the nearest node on its layer
+                c = poly.centroid
+                b = poly.bounds
+                radius = max(b[2] - b[0], b[3] - b[1]) / 2 + 1.5 * mesh.grid_step
+                nid = nearest_node(mesh, c.x, c.y, lid, radius)
+                found = [nid] if nid is not None else []
+            if not found and debug:
+                self.log(f"  Pad of {ref_des} on layer {lid} at ({poly.centroid.x:.2f},{poly.centroid.y:.2f}) not on mesh.")
+            nodes.extend(found)
 
-            # Convert to mm if likely in nm (KiCad native). Heuristic: > 10000 => nm
-            if abs(px) > 10000 or abs(py) > 10000:
-                px /= 1e6
-                py /= 1e6
+        return list(dict.fromkeys(nodes))
 
-            tx = int(round((px - origin[0]) / gs))
-            ty = int(round((py - origin[1]) / gs))
-
-            # Search 3x3 neighbourhood across layers
-            found_any = False
-            for dx in [-1, 0, 1]:
-                for dy in [-1, 0, 1]:
-                    for layer in range(32):
-                        nid = mesh.node_map.get((tx + dx, ty + dy, layer))
-                        if nid is not None:
-                            nodes.append(nid)
-                            found_any = True
-
-            if not found_any and debug:
-                self.log(f"  Pad {ref_des} at ({px:.2f},{py:.2f}) not on mesh.")
-
-        return list(set(nodes))
+    def _get_extractor(self):
+        """Geometry extractor of the current run (created on demand)."""
+        if getattr(self, "_extractor", None) is None:
+            self._extractor = GeometryExtractor(self.board, debug=self.debug, log_callback=self.log)
+        return self._extractor
 
     # -- simulation --------------------------------------------------------
 
@@ -235,6 +272,7 @@ class SystemSimulator:
         grid_size_mm = max(grid_size_mm, 0.01)
 
         extractor = GeometryExtractor(self.board, debug=debug, log_callback=self.log)
+        self._extractor = extractor  # also used to map source/load pads onto the mesh
         stackup = extractor.get_board_stackup()
 
         sorted_rails = topological_sort_rails(rails)
