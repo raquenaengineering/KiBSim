@@ -1,4 +1,5 @@
 import multiprocessing
+import os
 import queue
 import re
 import sys
@@ -15,10 +16,21 @@ from PySide6.QtWidgets import (
 
 from kipida.simulation.estimate import Calibration, estimate_seconds, format_duration
 from kipida.simulation.process import run_simulation
-from kipida.simulation.system import PowerTreeCycleError, format_timings
+from kipida.simulation.system import PowerTreeCycleError, format_load_report, format_timings
 from kipida.ui.power_tree_panel import PowerTreePanel
 from kipida.ui.results_view import RAIL_TAB_COLOR, RailResultsWidget, highlight_active_tab
+from kipida.kicad.board_identity import BoardMismatchError, board_identity
 from kipida.version import get_full_version, get_window_title
+
+
+def window_title(identity):
+    """'Ki-PIDA ... - Power Integrity Analyzer — kipida_test_4l (C:\\...\\kipida_test_4l)'."""
+    title = get_window_title()
+    if not identity:
+        return f"{title} — no board connected"
+    name = os.path.splitext(os.path.basename(identity))[0]
+    folder = os.path.dirname(identity)
+    return f"{title} — {name} ({folder})" if folder else f"{title} — {name}"
 
 
 class _StreamToLog:
@@ -89,12 +101,13 @@ class SimulationWorker(QThread):
     failed = Signal(object, str)        # exception, formatted traceback
     cancelled = Signal()
 
-    def __init__(self, rails, grid_size_mm, debug, target=None, parent=None):
+    def __init__(self, rails, grid_size_mm, debug, target=None, parent=None, expected_board=None):
         super().__init__(parent)
         self.rails = rails
         self.grid_size_mm = grid_size_mm
         self.debug = debug
         self.target = target or run_simulation  # replaceable in tests
+        self.expected_board = expected_board    # board identity the process must find (None: no check)
         self._process = None
         self._stop_requested = False
 
@@ -108,8 +121,9 @@ class SimulationWorker(QThread):
     def run(self):
         ctx = multiprocessing.get_context("spawn")  # never fork a Qt process
         q = ctx.Queue()
+        kwargs = {"expected_board": self.expected_board} if self.expected_board else {}
         self._process = ctx.Process(target=self.target, args=(q, self.rails, self.grid_size_mm, self.debug),
-                                    name="kipida-simulation", daemon=True)
+                                    kwargs=kwargs, name="kipida-simulation", daemon=True)
         finished = False
         try:
             self._process.start()
@@ -158,7 +172,12 @@ class SimulationWorker(QThread):
             self.succeeded.emit(msg[1])
         elif kind == "error":
             _kind, err_type, text, tb = msg
-            exc = PowerTreeCycleError(text) if err_type == "cycle" else RuntimeError(f"{err_type}: {text}")
+            if err_type == "cycle":
+                exc = PowerTreeCycleError(text)
+            elif err_type == "board":
+                exc = BoardMismatchError(text)
+            else:
+                exc = RuntimeError(f"{err_type}: {text}")
             self.failed.emit(exc, tb)
         return True
 
@@ -171,12 +190,14 @@ class MainWindow(QMainWindow):
 
     def __init__(self, board_adapter, project=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(get_window_title())
         self.resize(1000, 700)
         self.setMinimumSize(800, 500)
 
         self.board = board_adapter
         self.project = project
+        # The board this window works on: shown in the title, checked by every simulation run
+        self.board_identity = board_identity(board_adapter)
+        self.setWindowTitle(window_title(self.board_identity))
         self.system_result = None
         self._worker = None
         self.simulation_target = None  # None = simulation.process.run_simulation (tests may replace)
@@ -451,7 +472,8 @@ class MainWindow(QMainWindow):
 
         self._run_grid_mm = self.spin_grid_size.value()
         self._worker = SimulationWorker(rails, self._run_grid_mm, self.chk_debug.isChecked(),
-                                        target=self.simulation_target, parent=self)
+                                        target=self.simulation_target, parent=self,
+                                        expected_board=self.board_identity)
         self._worker.log_message.connect(self.log)
         self._worker.succeeded.connect(self._on_sim_succeeded)
         self._worker.failed.connect(self._on_sim_failed)
@@ -513,6 +535,9 @@ class MainWindow(QMainWindow):
         if isinstance(exc, PowerTreeCycleError):
             self.log(f"ERROR: {exc}")
             QMessageBox.critical(self, "Power Rail Cycle Detected", str(exc))
+        elif isinstance(exc, BoardMismatchError):
+            self.log(f"ERROR: {exc}")
+            QMessageBox.critical(self, "Different board", str(exc))
         else:
             self.log(f"System Solve Error: {exc}")
             self.log(tb)
@@ -543,10 +568,17 @@ class MainWindow(QMainWindow):
         txt += f"Simulation time: {result.elapsed_s:.2f} s\n\n"
         for warning in getattr(result, "warnings", []):
             txt += f"{warning}\n\n"
+        reports = [r for r in getattr(result, "load_reports", []) if r.v_load is not None]
+        if reports:
+            txt += "Voltage at the loads (supply pins - return pins):\n"
+            for rep in reports:
+                txt += f"  {rep.ref_des} on {rep.rail}: {format_load_report(rep)}\n"
+            txt += "\n"
         for net, r in result.rails.items():
-            txt += f"Rail: {net}\n"
+            is_return = getattr(r, "role", "supply") == "return"
+            txt += f"{'Return net' if is_return else 'Rail'}: {net}\n"
             txt += f"  Range: {r.v_min:.4f} - {r.v_max:.4f} V\n"
-            txt += f"  Drop:  {r.drop:.4f} V\n"
+            txt += f"  {'Rise' if is_return else 'Drop'}:  {r.drop:.4f} V\n"
             txt += f"  Time:  {r.elapsed_s:.2f} s ({format_timings(r.timings)}, {len(r.mesh.nodes):,} nodes)\n\n"
         self.result_text.setPlainText(txt)
 
@@ -560,10 +592,13 @@ class MainWindow(QMainWindow):
             return lambda: RailResultsWidget(r, result.stackup, self.spin_drop_pct.value(),
                                              board_outline=result.board_outline)
 
-        # Adding the first tab makes it current, which builds it (currentChanged)
-        for i, (rail_name, r) in enumerate(result.rails.items()):
+        # Supply rails first, then return nets (solved first, but looked at last).
+        # Adding the first tab makes it current, which builds it (currentChanged).
+        ordered = sorted(result.rails.items(), key=lambda kv: getattr(kv[1], "role", "supply") == "return")
+        for i, (rail_name, r) in enumerate(ordered):
+            label = f"{rail_name} (return)" if getattr(r, "role", "supply") == "return" else rail_name
             # Number the first 9 rails to match the 1-9 keys
-            self.results_tabs.addTab(_LazyRailPage(builder(r)), f"{i + 1}: {rail_name}" if i < 9 else rail_name)
+            self.results_tabs.addTab(_LazyRailPage(builder(r)), f"{i + 1}: {label}" if i < 9 else label)
 
         self.tabs.setCurrentIndex(self.TAB_RESULTS)
 

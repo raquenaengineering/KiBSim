@@ -56,6 +56,7 @@ def _rail_to_dict(rail: PowerRail) -> dict:
     return {
         "net_name": rail.net_name,
         "nominal_voltage": rail.nominal_voltage,
+        "return_net_name": rail.return_net_name,
         "sources": [_source_to_dict(src) for src in rail.sources],
         "loads": [_load_to_dict(load) for load in rail.loads],
         "child_regulators": [_regulator_to_dict(reg) for reg in rail.child_regulators]
@@ -65,7 +66,8 @@ def _dict_to_rail(data: dict) -> PowerRail:
     """Convert dictionary to PowerRail."""
     rail = PowerRail(
         net_name=data["net_name"],
-        nominal_voltage=data.get("nominal_voltage", 0.0)
+        nominal_voltage=data.get("nominal_voltage", 0.0),
+        return_net_name=data.get("return_net_name", ""),   # older configs: no return path
     )
     
     # Deserialize sources
@@ -86,14 +88,16 @@ def _source_to_dict(source: UnifiedSource) -> dict:
     """Convert UnifiedSource to dictionary."""
     return {
         "ref_des": source.component_ref.ref_des,
-        "pad_names": source.pad_names
+        "pad_names": source.pad_names,
+        "return_pad_names": source.return_pad_names,
     }
 
 def _dict_to_source(data: dict) -> UnifiedSource:
     """Convert dictionary to UnifiedSource."""
     return UnifiedSource(
         component_ref=ComponentRef(ref_des=data["ref_des"]),
-        pad_names=data.get("pad_names", [])
+        pad_names=data.get("pad_names", []),
+        return_pad_names=data.get("return_pad_names", []),
     )
 
 def _load_to_dict(load: UnifiedLoad) -> dict:
@@ -102,7 +106,8 @@ def _load_to_dict(load: UnifiedLoad) -> dict:
         "ref_des": load.component_ref.ref_des,
         "total_current": load.total_current,
         "pad_names": load.pad_names,
-        "distribution_mode": load.distribution_mode
+        "distribution_mode": load.distribution_mode,
+        "return_pad_names": load.return_pad_names,
     }
 
 def _dict_to_load(data: dict) -> UnifiedLoad:
@@ -111,7 +116,8 @@ def _dict_to_load(data: dict) -> UnifiedLoad:
         component_ref=ComponentRef(ref_des=data["ref_des"]),
         total_current=data.get("total_current", 0.0),
         pad_names=data.get("pad_names", []),
-        distribution_mode=data.get("distribution_mode", "UNIFORM")
+        distribution_mode=data.get("distribution_mode", "UNIFORM"),
+        return_pad_names=data.get("return_pad_names", []),
     )
 
 def _regulator_to_dict(reg: VoltageRegulator) -> dict:
@@ -125,7 +131,9 @@ def _regulator_to_dict(reg: VoltageRegulator) -> dict:
         "output_ref_des": reg.output_ref_des,
         "output_pad_names": reg.output_pad_names,
         "reg_type": reg.reg_type,
-        "efficiency": reg.efficiency
+        "efficiency": reg.efficiency,
+        "gnd_ref_des": reg.gnd_ref_des,
+        "gnd_pad_names": reg.gnd_pad_names,
     }
 
 def _dict_to_regulator(data: dict) -> VoltageRegulator:
@@ -139,5 +147,7 @@ def _dict_to_regulator(data: dict) -> VoltageRegulator:
         output_ref_des=data["output_ref_des"],
         output_pad_names=data.get("output_pad_names", []),
         reg_type=data.get("reg_type", "LINEAR"),
-        efficiency=data.get("efficiency", 0.85)
+        efficiency=data.get("efficiency", 0.85),
+        gnd_ref_des=data.get("gnd_ref_des", ""),
+        gnd_pad_names=data.get("gnd_pad_names", []),
     )

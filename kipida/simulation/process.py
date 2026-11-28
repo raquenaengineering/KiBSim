@@ -34,7 +34,7 @@ def slim_result(result: SystemResult) -> SystemResult:
     """
     slim = SystemResult(stackup=result.stackup, solve_order=list(result.solve_order),
                         elapsed_s=result.elapsed_s, board_outline=list(result.board_outline),
-                        warnings=list(result.warnings))
+                        warnings=list(result.warnings), load_reports=list(result.load_reports))
     for name, rail in result.rails.items():
         mesh = rail.mesh
         n = len(mesh.node_map)
@@ -46,15 +46,24 @@ def slim_result(result: SystemResult) -> SystemResult:
         m.grid_origin, m.grid_step = tuple(map(float, mesh.grid_origin)), float(mesh.grid_step)
         m.nodes = ids                       # len() = node count
         m.node_keys, m.node_volts = keys, volts  # used by visualization.layer_grid
-        slim.rails[name] = RailResult(name, m, {}, rail.v_min, rail.v_max, dict(rail.timings))
+        slim.rails[name] = RailResult(name, m, {}, rail.v_min, rail.v_max, dict(rail.timings), rail.role)
     return slim
 
 
-def run_simulation(queue, rails, grid_size_mm, debug):
-    """Child-process entry point (must stay a module-level function for 'spawn')."""
+def run_simulation(queue, rails, grid_size_mm, debug, expected_board=None):
+    """Child-process entry point (must stay a module-level function for 'spawn').
+
+    expected_board: identity (board_identity) of the board the window works on. The
+    process connects to KiCad on its own; if it reaches another board it stops.
+    """
     try:
         import kipy
+        from kipida.kicad.board_identity import board_identity, mismatch_message
         board = kipy.KiCad(timeout_ms=KICAD_TIMEOUT_MS).get_board()
+        found = board_identity(board)
+        if expected_board and found != expected_board:
+            queue.put(("error", "board", mismatch_message(expected_board, found), ""))
+            return
         sim = SystemSimulator(board, debug=debug, log_callback=lambda msg: queue.put(("log", msg)))
         result = sim.run(rails, grid_size_mm=grid_size_mm)
         queue.put(("log", "Sending results to the window..."))

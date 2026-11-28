@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMessageBox, QPushButton, QSplitter, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (
 from kipida.core.auto_loads import ComponentOnRail, classify, is_ground
 from kipida.core.config_manager import load_config, save_config
 from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
+from kipida.core.return_path import default_return_net, fill_return_pins, ground_nets
+
+NO_RETURN = "(none)"
 from kipida.kicad.discovery import NetDiscoverer
 from kipida.ui.auto_loads_dialog import AutoLoadsDialog
 from kipida.ui.component_selector import ComponentSelectorDialog, pad_name
@@ -55,6 +58,8 @@ class PowerTreePanel(QWidget):
         self.rails = []  # List[PowerRail]
         self.active_rail = None
         self.default_ic_current = 0.010  # A, for auto-added IC loads (remembered between uses)
+        self._nets = None                # all net names on the board (read once)
+        self._pads_cache = {}            # net -> {ref: [pad names on that net]}
 
         self._init_ui()
 
@@ -98,6 +103,11 @@ class PowerTreePanel(QWidget):
         form = QFormLayout(props)
         self.txt_voltage = QLineEdit()
         form.addRow("Nominal Voltage (V):", self.txt_voltage)
+        self.cmb_return = QComboBox()
+        self.cmb_return.setToolTip("Net this rail's current returns on (e.g. GND). It is simulated too, and each "
+                                   "load's voltage is measured against its own return pins. (none): voltages "
+                                   "absolute, no return path.")
+        form.addRow("Return Net:", self.cmb_return)
         dv.addWidget(props)
 
         self.comp_list = QTreeWidget()
@@ -130,6 +140,7 @@ class PowerTreePanel(QWidget):
         self.btn_load_config.clicked.connect(self.on_load_config)
         self.rail_list.currentRowChanged.connect(self.on_rail_select)
         self.txt_voltage.textEdited.connect(self.on_voltage_change)  # user edits only
+        self.cmb_return.activated.connect(lambda _i: self.on_return_net_change(self.cmb_return.currentText()))
 
         self.btn_add_src.clicked.connect(lambda: self.on_add_component("SOURCE"))
         self.btn_add_load.clicked.connect(lambda: self.on_add_component("LOAD"))
@@ -162,7 +173,76 @@ class PowerTreePanel(QWidget):
         else:
             self.rails = self.discoverer.discover_power_nets()
             self.log(f"Scan complete. Discovered {len(self.rails)} power rail candidates.")
+            for rail in self.rails:
+                self._set_default_return_net(rail)
         self._populate_rail_list(0)
+
+    # -- return path --------------------------------------------------------
+
+    def _all_nets(self):
+        if self._nets is None:
+            try:
+                self._nets = sorted(n for n in self.discoverer.get_all_net_names() if n)
+            except Exception as e:
+                self.log(f"Could not list the board's nets: {e}")
+                self._nets = []
+        return self._nets
+
+    def _pads_on(self, net):
+        """{ref: [pad names]} of every component with pads on `net` (cached)."""
+        if not net:
+            return {}
+        if net not in self._pads_cache:
+            comps = self.discoverer.get_components_on_net(net)
+            self._pads_cache[net] = {ref: [n for n in (pad_name(p) for p in pads) if n]
+                                     for ref, pads in comps.items()}
+        return self._pads_cache[net]
+
+    def _return_net_for(self, rail_name):
+        rail = self._find_rail(rail_name)
+        return rail.return_net_name if rail else ""
+
+    def _set_default_return_net(self, rail):
+        """New rails: return on the board's ground net (not for ground / 0 V rails themselves)."""
+        if rail.return_net_name or is_ground(rail.net_name) or not rail.nominal_voltage:
+            return
+        rail.return_net_name = default_return_net(self._all_nets())
+        if rail.return_net_name:
+            fill_return_pins(rail, self.rails, self._pads_on(rail.return_net_name))
+
+    def _populate_return_combo(self):
+        rail = self.active_rail
+        nets = self._all_nets()
+        grounds = ground_nets(nets)
+        others = [n for n in nets if n not in grounds and n != rail.net_name]
+        with QSignalBlocker(self.cmb_return):
+            self.cmb_return.clear()
+            self.cmb_return.addItems([NO_RETURN] + grounds + others)
+            if rail.return_net_name and self.cmb_return.findText(rail.return_net_name) < 0:
+                self.cmb_return.addItem(rail.return_net_name)    # e.g. a net not on this board
+            self.cmb_return.setCurrentText(rail.return_net_name or NO_RETURN)
+
+    def on_return_net_change(self, text):
+        if not self.active_rail:
+            return
+        net = "" if text == NO_RETURN else text
+        rail = self.active_rail
+        if net == rail.return_net_name:
+            return
+        # Pins on the old return net are meaningless on the new one
+        for item in list(rail.sources) + list(rail.loads):
+            item.return_pad_names = []
+        for owner in self.rails:
+            for reg in owner.child_regulators:
+                if reg.output_rail_name == rail.net_name:
+                    reg.gnd_ref_des, reg.gnd_pad_names = "", []
+        rail.return_net_name = net
+        if net:
+            n = fill_return_pins(rail, self.rails, self._pads_on(net))
+            self.log(f"{rail.net_name}: return net {net}, return pins found for {n} source(s)/load(s)/regulator(s)")
+        else:
+            self.log(f"{rail.net_name}: no return net (voltages absolute)")
+        self.refresh_comp_list()
 
     def on_add_rail(self):
         existing = {r.net_name for r in self.rails}
@@ -178,6 +258,7 @@ class PowerTreePanel(QWidget):
                 v = self.discoverer._estimate_voltage(net_name)
                 if v:
                     rail.nominal_voltage = v
+                self._set_default_return_net(rail)
                 self.rails.append(rail)
                 self._populate_rail_list(len(self.rails) - 1)
         dlg.deleteLater()
@@ -192,6 +273,7 @@ class PowerTreePanel(QWidget):
         self.detail_panel.setEnabled(True)
         v = self.active_rail.nominal_voltage
         self.txt_voltage.setText(str(v) if v else "0.0")
+        self._populate_return_combo()
         self.refresh_comp_list()
 
     def on_voltage_change(self, text):
@@ -214,14 +296,21 @@ class PowerTreePanel(QWidget):
         if not self.active_rail:
             return
         rows = []
+
+        def pads(item):
+            """'2', or '2 + 1 return' when it has return pins."""
+            text = str(len(item.pad_names))
+            return f"{text} + {len(item.return_pad_names)} return" if item.return_pad_names else text
+
         for s in self.active_rail.sources:
-            rows.append(("SOURCE", s.component_ref.ref_des, "---", str(len(s.pad_names))))
+            rows.append(("SOURCE", s.component_ref.ref_des, "---", pads(s)))
         for l in self.active_rail.loads:
-            rows.append(("LOAD", l.component_ref.ref_des, f"{l.total_current} A", str(len(l.pad_names))))
+            rows.append(("LOAD", l.component_ref.ref_des, f"{l.total_current} A", pads(l)))
         for r in self.active_rail.child_regulators:
             rows.append((f"REG -> {r.output_rail_name}", r.name, "---", r.reg_type))
         for src_rail, reg in self._incoming_regulators():
-            rows.append((f"REG FROM {src_rail.net_name}", reg.name, "SOURCE", reg.reg_type))
+            gnd = f" (GND {reg.gnd_ref_des}: {len(reg.gnd_pad_names)})" if reg.gnd_pad_names else ""
+            rows.append((f"REG FROM {src_rail.net_name}", reg.name, "SOURCE", reg.reg_type + gnd))
         self.comp_list.addTopLevelItems([QTreeWidgetItem(list(row)) for row in rows])
 
     def _selected_row(self):
@@ -257,17 +346,24 @@ class PowerTreePanel(QWidget):
             QMessageBox.information(self, "Ki-PIDA", "All components on this net have been assigned.")
             return
 
-        dlg = ComponentSelectorDialog(self, "Select Component", self.active_rail.net_name, available)
+        dlg = self._selector("Select Component", available)
         dlg.set_mode(mode)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             ref_des, val, pads = dlg.get_selection()
             ref = ComponentRef(ref_des)
+            ret = dlg.get_return_pads()
             if mode == "SOURCE":
-                self.active_rail.add_source(UnifiedSource(ref, pads))
+                self.active_rail.add_source(UnifiedSource(ref, pads, return_pad_names=ret))
             else:
-                self.active_rail.add_load(UnifiedLoad(ref, val, pads))
+                self.active_rail.add_load(UnifiedLoad(ref, val, pads, return_pad_names=ret))
             self.refresh_comp_list()
         dlg.deleteLater()
+
+    def _selector(self, title, available):
+        """Component selector for the active rail, with return pins if it has a return net."""
+        net = self.active_rail.return_net_name
+        return ComponentSelectorDialog(self, title, self.active_rail.net_name, available,
+                                       return_net=net, return_pads=self._pads_on(net))
 
     def _assigned_pads(self, rail):
         """'REF-PAD' strings already used on this rail by sources, loads or regulators."""
@@ -311,8 +407,10 @@ class PowerTreePanel(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.default_ic_current = dlg.spin_default.value()
             added = dlg.selected_loads()
+            on_return = self._pads_on(rail.return_net_name)
             for ref, pads, amps in added:
-                rail.add_load(UnifiedLoad(ComponentRef(ref), amps, pads))
+                rail.add_load(UnifiedLoad(ComponentRef(ref), amps, pads,
+                                          return_pad_names=list(on_return.get(ref, []))))
             total = sum(a for _r, _p, a in added)
             self.log(f"Auto-added {len(added)} load(s) on {rail.net_name}, total {total:.4g} A")
             self.refresh_comp_list()
@@ -348,13 +446,14 @@ class PowerTreePanel(QWidget):
         if not all_comps:
             QMessageBox.information(self, "Ki-PIDA", "No components found on this net.")
             return
-        dlg = ComponentSelectorDialog(self, "Edit Source", self.active_rail.net_name, available)
+        dlg = self._selector("Edit Source", available)
         dlg.set_mode("SOURCE")
-        dlg.prepopulate(comp_obj.component_ref.ref_des, 0.0, comp_obj.pad_names)
+        dlg.prepopulate(comp_obj.component_ref.ref_des, 0.0, comp_obj.pad_names, comp_obj.return_pad_names)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             ref_des, _val, pads = dlg.get_selection()
             comp_obj.component_ref.ref_des = ref_des
             comp_obj.pad_names = pads
+            comp_obj.return_pad_names = dlg.get_return_pads()
             self.refresh_comp_list()
         dlg.deleteLater()
 
@@ -364,14 +463,16 @@ class PowerTreePanel(QWidget):
         if not all_comps:
             QMessageBox.information(self, "Ki-PIDA", "No components found on this net.")
             return
-        dlg = ComponentSelectorDialog(self, "Edit Load", self.active_rail.net_name, available)
+        dlg = self._selector("Edit Load", available)
         dlg.set_mode("LOAD")
-        dlg.prepopulate(comp_obj.component_ref.ref_des, comp_obj.total_current, comp_obj.pad_names)
+        dlg.prepopulate(comp_obj.component_ref.ref_des, comp_obj.total_current, comp_obj.pad_names,
+                        comp_obj.return_pad_names)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             ref_des, val, pads = dlg.get_selection()
             comp_obj.component_ref.ref_des = ref_des
             comp_obj.pad_names = pads
             comp_obj.total_current = val
+            comp_obj.return_pad_names = dlg.get_return_pads()
             self.refresh_comp_list()
         dlg.deleteLater()
 
@@ -381,11 +482,14 @@ class PowerTreePanel(QWidget):
     def _edit_regulator(self, reg, owner_rail):
         """Edit a regulator owned by owner_rail (its input rail)."""
         dlg = RegulatorDialog(self, "Edit Regulator", [r.net_name for r in self.rails], self.discoverer,
-                              input_rail=reg.input_rail_name, output_rail=reg.output_rail_name)
+                              input_rail=reg.input_rail_name, output_rail=reg.output_rail_name,
+                              return_net_for=self._return_net_for)
         dlg.prepopulate(reg)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             data = dlg.get_value()
             reg.name = data['name']
+            reg.gnd_ref_des = data['gnd_ref_des']
+            reg.gnd_pad_names = data['gnd_pads']
             reg.input_rail_name = data['input_rail']
             reg.input_ref_des = data['input_ref_des']
             reg.input_pad_names = data['input_pads']
@@ -409,7 +513,7 @@ class PowerTreePanel(QWidget):
         if not self.active_rail:
             return
         dlg = RegulatorDialog(self, "Add Regulator", [r.net_name for r in self.rails], self.discoverer,
-                              input_rail=self.active_rail.net_name)
+                              input_rail=self.active_rail.net_name, return_net_for=self._return_net_for)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             data = dlg.get_value()
             reg = VoltageRegulator(
@@ -422,6 +526,8 @@ class PowerTreePanel(QWidget):
                 output_pad_names=data['output_pads'],
                 reg_type=data['type'],
                 efficiency=data['efficiency'],
+                gnd_ref_des=data['gnd_ref_des'],
+                gnd_pad_names=data['gnd_pads'],
             )
             # The user may have changed the input rail in the dialog
             target = self._find_rail(data['input_rail'])

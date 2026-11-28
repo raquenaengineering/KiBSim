@@ -189,6 +189,40 @@ class TestConfigManager(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             load_config("/nonexistent/path/config.json")
     
+    def test_return_path_fields_round_trip(self):
+        rail = PowerRail("5V", 5.0, return_net_name="GND")
+        rail.add_source(UnifiedSource(ComponentRef("J1"), ["1"], return_pad_names=["2"]))
+        rail.add_load(UnifiedLoad(ComponentRef("U1"), 1.0, ["VDD"], return_pad_names=["GND", "EP"]))
+        rail.add_child_regulator(VoltageRegulator("LDO", "5V", "U3", ["IN"], "3V3", "U3", ["OUT"],
+                                                  gnd_ref_des="U3", gnd_pad_names=["GND"]))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cfg.json")
+            save_config([rail], path)
+            r, = load_config(path)
+        self.assertEqual(r.return_net_name, "GND")
+        self.assertEqual(r.sources[0].return_pad_names, ["2"])
+        self.assertEqual(r.loads[0].return_pad_names, ["GND", "EP"])
+        self.assertEqual((r.child_regulators[0].gnd_ref_des, r.child_regulators[0].gnd_pad_names), ("U3", ["GND"]))
+
+    def test_old_config_without_return_fields(self):
+        """Configs written before the return path load with it switched off."""
+        old = {"version": "1.0", "rails": [{
+            "net_name": "5V", "nominal_voltage": 5.0,
+            "sources": [{"ref_des": "J1", "pad_names": ["1"]}],
+            "loads": [{"ref_des": "U1", "total_current": 1.0, "pad_names": ["1"], "distribution_mode": "UNIFORM"}],
+            "child_regulators": [{"name": "U3", "input_rail_name": "5V", "input_ref_des": "U3", "input_pad_names": ["1"],
+                                  "output_rail_name": "3V3", "output_ref_des": "U3", "output_pad_names": ["2"],
+                                  "reg_type": "LINEAR", "efficiency": 0.85}]}]}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "old.json")
+            with open(path, "w") as f:
+                json.dump(old, f)
+            r, = load_config(path)
+        self.assertEqual(r.return_net_name, "")
+        self.assertEqual(r.sources[0].return_pad_names, [])
+        self.assertEqual(r.loads[0].return_pad_names, [])
+        self.assertEqual(r.child_regulators[0].gnd_pad_names, [])
+
     def test_invalid_version(self):
         """Test that ValueError is raised for unsupported version."""
         with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.json') as f:

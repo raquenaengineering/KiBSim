@@ -45,12 +45,33 @@ def main():
         logger.info(msg)
         initial_logs.append(msg)
 
-    # early_log(f"Connecting to KiCad at {socket_path}")
-    
+    # Qt first: a failed connection is reported in a message box (Retry / Close)
+    app = QApplication.instance() or QApplication(sys.argv)
+    while True:
+        board, project, error = _connect(socket_path, early_log)
+        if board is not None:
+            break
+        answer = QMessageBox.warning(
+            None, "Ki-PIDA: no board",
+            "Ki-PIDA could not reach a board in KiCad.\n\n"
+            "Start KiCad, open your board in the PCB Editor, then press Retry.\n"
+            "With several KiCad windows open, only the first one started can serve Ki-PIDA.\n\n"
+            f"Details: {error}",
+            QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
+            QMessageBox.StandardButton.Retry)
+        if answer != QMessageBox.StandardButton.Retry:
+            return
+
+    _run_app(app, board, project, initial_logs, early_log, logger)
+
+
+def _connect(socket_path, early_log):
+    """(board, project, error text): board None if KiCad or its board cannot be reached."""
     client = None
     board = None
     project = None
-    
+    error = ""
+
     try:
         # early_log("Initializing kipy client...")
         client = kipy.KiCad(socket_path=socket_path, timeout_ms=3000)
@@ -109,14 +130,18 @@ def main():
         if board:
             early_log("Ki-PIDA connected successfully.")
         else:
+            error = "KiCad returned no board"
             early_log("ERROR: client.get_board() returned None.")
     except Exception as e:
+        board, project, error = None, None, str(e)
         early_log(f"Connection failed with error: {e}")
         import traceback
         early_log(traceback.format_exc())
-        
+    return board, project, error
+
+
+def _run_app(app, board, project, initial_logs, early_log, logger):
     # 2. Initialize the Qt application
-    app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Ki-PIDA")
     app.setApplicationVersion(get_full_version())
     resources = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources")

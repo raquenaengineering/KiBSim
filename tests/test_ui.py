@@ -18,6 +18,7 @@ class FakeDiscoverer:
     nets = {
         "+5V": {"U1": [FakePad("1"), FakePad("2")], "J1": [FakePad("1")]},
         "+3V3": {"U1": [FakePad("5")], "U2": [FakePad("7"), FakePad("8")]},
+        "GND": {"U1": [FakePad("3"), FakePad("EP")], "J1": [FakePad("2")]},
     }
 
     def get_components_on_net(self, net):
@@ -41,6 +42,27 @@ class TestComponentSelector(unittest.TestCase):
         self.dlg.prepopulate("U1", 0.0, ["2"])
         self.assertFalse(self.dlg.chk_all_pads.isChecked())
         self.assertEqual(self.dlg.get_selection(), ("U1", 0.0, ["2"]))
+        self.assertEqual(self.dlg.get_return_pads(), [])          # no return net: no return pins
+        self.assertTrue(self.dlg.return_list.isHidden())
+
+
+class TestComponentSelectorReturnPins(unittest.TestCase):
+    def setUp(self):
+        from kipida.ui.component_selector import ComponentSelectorDialog
+        self.dlg = ComponentSelectorDialog(None, "Select", "+5V", FakeDiscoverer.nets["+5V"], return_net="GND",
+                                           return_pads={"U1": ["3", "EP"], "J1": ["2"]})
+
+    def test_all_return_pins_checked_by_default(self):
+        self.dlg.set_mode("LOAD")
+        self.dlg.lst_comps.setCurrentItem(self.dlg.lst_comps.findItems("U1", Qt.MatchFlag.MatchExactly)[0])
+        self.assertEqual(self.dlg.get_return_pads(), ["3", "EP"])
+        self.dlg.lst_comps.setCurrentItem(self.dlg.lst_comps.findItems("J1", Qt.MatchFlag.MatchExactly)[0])
+        self.assertEqual(self.dlg.get_return_pads(), ["2"])
+
+    def test_prepopulate_keeps_chosen_return_pins(self):
+        self.dlg.set_mode("LOAD")
+        self.dlg.prepopulate("U1", 1.0, ["1", "2"], return_pads=["EP"])
+        self.assertEqual(self.dlg.get_return_pads(), ["EP"])
 
 
 class TestRegulatorDialog(unittest.TestCase):
@@ -55,9 +77,26 @@ class TestRegulatorDialog(unittest.TestCase):
         self.assertEqual(dlg.get_value(), {
             'name': "U1 (+3V3)", 'input_rail': "+5V", 'input_ref_des': "U1", 'input_pads': ["2"],
             'output_rail': "+3V3", 'output_ref_des': "U1", 'output_pads': ["5"],
-            'type': "SWITCHING", 'efficiency': 0.9,
+            'type': "SWITCHING", 'efficiency': 0.9, 'gnd_ref_des': "", 'gnd_pads': [],
         })
         self.assertTrue(dlg.txt_eff.isEnabled())
+        self.assertFalse(dlg.box_gnd.isEnabled())            # output rail has no return net
+
+    def test_gnd_pin_on_return_net(self):
+        from kipida.ui.regulator_dialog import RegulatorDialog
+        reg = VoltageRegulator(name="old", input_rail_name="+5V", input_ref_des="U1", input_pad_names=["2"],
+                               output_rail_name="+3V3", output_ref_des="U1", output_pad_names=["5"],
+                               gnd_ref_des="U1", gnd_pad_names=["EP"])
+        dlg = RegulatorDialog(None, "Edit", ["+5V", "+3V3"], FakeDiscoverer(), input_rail="+5V",
+                              output_rail="+3V3", return_net_for=lambda rail: "GND")
+        dlg.prepopulate(reg)
+        v = dlg.get_value()
+        self.assertEqual((v['gnd_ref_des'], v['gnd_pads']), ("U1", ["EP"]))     # the saved choice
+        self.assertEqual(dlg.lbl_gnd_net.text(), "GND")
+        # A new regulator: all of the part's GND pads proposed
+        new = RegulatorDialog(None, "Add", ["+5V", "+3V3"], FakeDiscoverer(), input_rail="+5V",
+                              output_rail="+3V3", return_net_for=lambda rail: "GND")
+        self.assertEqual((new.get_value()['gnd_ref_des'], new.get_value()['gnd_pads']), ("U1", ["3", "EP"]))
 
 
 class TestResultsView(unittest.TestCase):

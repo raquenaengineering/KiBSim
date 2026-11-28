@@ -33,6 +33,7 @@ class RailResult:
     v_max: float
     # Seconds per phase: geometry, mesh, setup (source/load mapping), solve
     timings: Dict[str, float] = field(default_factory=dict)
+    role: str = "supply"      # "supply", or "return": a return net (e.g. GND) carrying the rails' return currents
 
     @property
     def drop(self) -> float:
@@ -44,6 +45,24 @@ class RailResult:
 
 
 @dataclass
+class LoadReport:
+    """Voltage a load actually sees: V(supply pads) - V(return pads)."""
+    rail: str
+    ref_des: str
+    nominal_v: float
+    current: float
+    v_supply: Optional[float]           # mean voltage at the load's supply pads
+    v_return: Optional[float] = None    # mean voltage at its return pads; None: no return path simulated
+    return_net: str = ""
+
+    @property
+    def v_load(self) -> Optional[float]:
+        if self.v_supply is None:
+            return None
+        return self.v_supply - (self.v_return or 0.0)
+
+
+@dataclass
 class SystemResult:
     stackup: dict
     solve_order: List[str] = field(default_factory=list)
@@ -51,6 +70,7 @@ class SystemResult:
     elapsed_s: float = 0.0  # wall time of the whole run, incl. stackup and skipped rails
     board_outline: list = field(default_factory=list)  # Edge.Cuts polylines, (N, 2) arrays in mm
     warnings: List[str] = field(default_factory=list)  # e.g. mesh step too coarse for the copper
+    load_reports: List[LoadReport] = field(default_factory=list)
 
 
 def format_timings(timings: Dict[str, float]) -> str:
@@ -268,7 +288,21 @@ class SystemSimulator:
     # -- simulation --------------------------------------------------------
 
     def run(self, rails: List[PowerRail], grid_size_mm: float = 0.1) -> SystemResult:
-        """Solve all rails. Raises PowerTreeCycleError or extraction errors."""
+        """Solve all rails. Raises PowerTreeCycleError or extraction errors.
+
+        1. Currents through the power tree (loads are constant-current, so every
+           current is known before anything is solved).
+        2. Each return net (e.g. GND) once, with the return currents of all rails
+           using it: the return pins of the top-level sources are the 0 V
+           reference, loads push their current in at their return pins, each
+           regulator's GND pin draws I_out - I_in.
+        3. Each supply rail. A source / regulator output sits at its nominal
+           voltage plus the return-net potential at its own return / GND pins
+           (a regulator regulates relative to its own ground).
+        4. The voltage each load sees: V(supply pins) - V(return pins).
+        Rails without a return net (or items without return pins) behave as
+        before: voltages absolute, no return path.
+        """
         t_run = time.perf_counter()
         debug = self.debug
         grid_size_mm = max(grid_size_mm, 0.01)
@@ -278,23 +312,57 @@ class SystemSimulator:
         stackup = extractor.get_board_stackup()
 
         sorted_rails = topological_sort_rails(rails)
-        result = SystemResult(stackup=stackup, solve_order=[r.net_name for r in sorted_rails])
+        rail_by_name = {r.net_name: r for r in rails}
+        return_nets = sorted({r.return_net_name for r in rails if r.return_net_name})
+        for net in return_nets:
+            if net in rail_by_name:
+                self.log(f"Note: {net} is a return net, so it is simulated with the return currents of the "
+                         f"rails using it; its own rail entry (sources/loads) is ignored.")
+        supply_rails = [r for r in sorted_rails if r.net_name not in return_nets]
+
+        result = SystemResult(stackup=stackup, solve_order=return_nets + [r.net_name for r in supply_rails])
         self.log(f"Rail solve order: {' -> '.join(result.solve_order)}")
 
         # Board outline (Edge.Cuts) for display only
         result.board_outline = extract_board_outline(self.board, log=self.log)
         self.log(f"Board outline: {len(result.board_outline)} Edge.Cuts polyline(s)")
 
-        rail_by_name = {r.net_name: r for r in rails}
-        rail_total_current = {r.net_name: 0.0 for r in rails}
         fed_by_regulator = {reg.output_rail_name for r in rails for reg in r.child_regulators}
 
-        for rail in sorted_rails:
-            self.log(f"Processing Rail: {rail.net_name} (Sources: {len(rail.sources)}, Loads: {len(rail.loads)})")
+        # 1. Currents, leaves first: rail totals and each regulator's input/output current
+        rail_total_current = {}
+        reg_currents = {}   # id(reg) -> (I_in, I_out)
+        for rail in supply_rails:
+            total = sum(load.total_current for load in rail.loads)
+            for reg in rail.child_regulators:
+                i_out = rail_total_current.get(reg.output_rail_name, 0.0)
+                out_rail = rail_by_name.get(reg.output_rail_name)
+                output_v = out_rail.nominal_voltage if out_rail else 0.0
+                i_in = regulator_input_current(reg, i_out, rail.nominal_voltage, output_v) if i_out else 0.0
+                reg_currents[id(reg)] = (i_in, i_out)
+                total += i_in
+            rail_total_current[rail.net_name] = total
 
-            # Direct loads on this rail
-            rail_total_current[rail.net_name] = sum(load.total_current for load in rail.loads)
-            timings = {}
+        # 2. Return nets
+        solved_return = {}  # net -> RailResult
+        for net in return_nets:
+            rr = self._solve_return_net(net, supply_rails, rail_by_name, reg_currents, extractor, stackup,
+                                        grid_size_mm, result)
+            if rr is not None:
+                solved_return[net] = rr
+                result.rails[net] = rr
+
+        def return_potential(rail, ref_des, pad_names):
+            """Mean return-net voltage at the given pads, or None (no return path simulated)."""
+            rr = solved_return.get(rail.return_net_name)
+            if rr is None or not pad_names:
+                return None
+            return self._mean_voltage(rr, ref_des, pad_names)
+
+        # 3. Supply rails
+        load_nodes = {}   # (rail name, load index) -> nodes of its supply pads
+        for rail in supply_rails:
+            self.log(f"Processing Rail: {rail.net_name} (Sources: {len(rail.sources)}, Loads: {len(rail.loads)})")
 
             # Without a source (explicit, or a regulator feeding it) the rail cannot be
             # solved: skip it before the expensive geometry extraction and meshing.
@@ -303,47 +371,27 @@ class SystemSimulator:
                          f"(add a source, or a regulator whose output feeds this rail).")
                 continue
 
-            # A. Geometry & mesh
-            t = time.perf_counter()
-            geo = extractor.get_net_geometry(rail.net_name)
-            timings["geometry"] = time.perf_counter() - t
-            if not geo:
-                self.log(f"  Skipping {rail.net_name}: No geometry.")
+            meshed = self._mesh_net(rail.net_name, extractor, stackup, grid_size_mm, result)
+            if meshed is None:
                 continue
-
-            # A2. Mesh step vs. the gaps in the copper (narrower gaps may be bridged)
-            t = time.perf_counter()
-            for lid, poly in geo.items():
-                gaps = narrow_gaps(poly, grid_size_mm)
-                if gaps:
-                    name = stackup.get("copper", {}).get(lid, {}).get("name", str(lid))
-                    msg = gap_warning(rail.net_name, name, gaps, grid_size_mm)
-                    result.warnings.append(msg)
-                    self.log(f"  {msg}")
-            timings["check"] = time.perf_counter() - t
-
-            t = time.perf_counter()
-            mesher = Mesher(self.board, debug=debug, log_callback=self.log)
-            mesh = mesher.generate_mesh(rail.net_name, geo, stackup, grid_size_mm=grid_size_mm)
-            timings["mesh"] = time.perf_counter() - t
-            if len(mesh.nodes) == 0:
-                self.log(f"  Skipping {rail.net_name}: Mesh empty.")
-                continue
+            mesh, timings = meshed
 
             t = time.perf_counter()
             solver_sources, solver_loads = [], []
 
-            # B1. Explicit sources
+            # B1. Explicit sources, relative to their return pins
             for src in rail.sources:
-                nodes = self.get_mesh_nodes(mesh, src.component_ref.ref_des, src.pad_names)
+                ref = src.component_ref.ref_des
+                nodes = self.get_mesh_nodes(mesh, ref, src.pad_names)
                 if debug:
-                    self.log(f"  Source {src.component_ref.ref_des} pads {src.pad_names} -> {len(nodes)} nodes")
+                    self.log(f"  Source {ref} pads {src.pad_names} -> {len(nodes)} nodes")
                 if not nodes:
-                    self.log(f"  WARNING: Source {src.component_ref.ref_des} pads {src.pad_names} found NO mesh nodes!")
+                    self.log(f"  WARNING: Source {ref} pads {src.pad_names} found NO mesh nodes!")
+                offset = return_potential(rail, ref, src.return_pad_names) or 0.0
                 for nid in nodes:
-                    solver_sources.append({'node_id': nid, 'voltage': rail.nominal_voltage})
+                    solver_sources.append({'node_id': nid, 'voltage': rail.nominal_voltage + offset})
 
-            # B2. Regulators whose output feeds this rail act as sources
+            # B2. Regulators whose output feeds this rail act as sources, relative to their GND pins
             for other_rail in rails:
                 for reg in other_rail.child_regulators:
                     if reg.output_rail_name != rail.net_name:
@@ -353,33 +401,32 @@ class SystemSimulator:
                         self.log(f"  Regulator {reg.name} output {reg.output_ref_des} pads {reg.output_pad_names} -> {len(nodes)} nodes")
                     if not nodes:
                         self.log(f"  WARNING: Regulator {reg.name} output {reg.output_ref_des} pads {reg.output_pad_names} found NO mesh nodes!")
+                    offset = return_potential(rail, reg.gnd_ref_des or reg.output_ref_des, reg.gnd_pad_names)
+                    if offset:
+                        self.log(f"  Regulator {reg.name}: GND pin at {offset * 1e3:+.2f} mV, "
+                                 f"output {rail.nominal_voltage + offset:.4f} V")
                     for nid in nodes:
-                        solver_sources.append({'node_id': nid, 'voltage': rail.nominal_voltage})
+                        solver_sources.append({'node_id': nid, 'voltage': rail.nominal_voltage + (offset or 0.0)})
 
             # B3. Explicit loads
-            for load in rail.loads:
+            for k, load in enumerate(rail.loads):
                 nodes = self.get_mesh_nodes(mesh, load.component_ref.ref_des, load.pad_names)
+                load_nodes[(rail.net_name, k)] = nodes
                 if not nodes:
                     continue
                 i_per_node = load.total_current / len(nodes)
                 for nid in nodes:
                     solver_loads.append({'node_id': nid, 'current': i_per_node})
 
-            # B4. Downstream regulators draw current from this rail (outputs already solved)
+            # B4. Downstream regulators draw current from this rail (outputs already known)
             for reg in rail.child_regulators:
-                total_output_current = rail_total_current.get(reg.output_rail_name, 0.0)
+                input_current, total_output_current = reg_currents.get(id(reg), (0.0, 0.0))
                 if total_output_current == 0:
                     if debug:
                         self.log(f"  Regulator {reg.name} has no load on output rail {reg.output_rail_name}")
                     continue
-
-                out_rail = rail_by_name.get(reg.output_rail_name)
-                output_v = out_rail.nominal_voltage if out_rail else 0.0
-                input_current = regulator_input_current(reg, total_output_current, rail.nominal_voltage, output_v)
                 if input_current == 0:
                     continue
-
-                rail_total_current[rail.net_name] += input_current
 
                 nodes = self.get_mesh_nodes(mesh, reg.input_ref_des, reg.input_pad_names)
                 if not nodes:
@@ -395,26 +442,161 @@ class SystemSimulator:
 
             timings["setup"] = time.perf_counter() - t
 
-            # C. Solve
-            if not solver_sources:
-                self.log(f"  Warning: No sources for {rail.net_name}. Skipping solve.")
-                continue
-
-            t = time.perf_counter()
-            solver = Solver(debug=debug, log_callback=self.log)
-            results = solver.solve(mesh, solver_sources, solver_loads)
-            timings["solve"] = time.perf_counter() - t
-
-            # D. Store
-            if results:
-                v_vals = list(results.values())
-                rail_result = RailResult(rail.net_name, mesh, results, min(v_vals), max(v_vals), timings)
+            rail_result = self._solve(rail.net_name, mesh, solver_sources, solver_loads, timings, "supply")
+            if rail_result is not None:
                 result.rails[rail.net_name] = rail_result
-                self.log(f"  Solved {rail.net_name}: Drop {rail_result.drop:.4f} V "
-                         f"[{len(mesh.nodes):,} nodes, {rail_result.elapsed_s:.2f} s: {format_timings(timings)}]")
-            else:
-                self.log(f"  Solved {rail.net_name}: No result. [{format_timings(timings)}]")
+
+        # 4. What each load sees
+        for rail in supply_rails:
+            rr = result.rails.get(rail.net_name)
+            for k, load in enumerate(rail.loads):
+                nodes = load_nodes.get((rail.net_name, k), [])
+                v_sup = _mean([rr.results.get(n) for n in nodes]) if rr is not None else None
+                v_ret = return_potential(rail, load.component_ref.ref_des, load.return_pad_names)
+                rep = LoadReport(rail.net_name, load.component_ref.ref_des, rail.nominal_voltage,
+                                 load.total_current, v_sup, v_ret,
+                                 rail.return_net_name if v_ret is not None else "")
+                result.load_reports.append(rep)
+                if rep.v_load is not None:
+                    self.log(f"  Load {rep.ref_des} on {rail.net_name}: {format_load_report(rep)}")
 
         result.elapsed_s = time.perf_counter() - t_run
         self.log(f"Simulation finished in {result.elapsed_s:.2f} s")
         return result
+
+    # -- run() helpers ----------------------------------------------------------
+
+    def _mesh_net(self, net, extractor, stackup, grid_size_mm, result):
+        """Geometry, coarse-grid check and mesh of one net: (mesh, timings), or None."""
+        timings = {}
+        t = time.perf_counter()
+        geo = extractor.get_net_geometry(net)
+        timings["geometry"] = time.perf_counter() - t
+        if not geo:
+            self.log(f"  Skipping {net}: No geometry.")
+            return None
+
+        # Mesh step vs. the gaps in the copper (narrower gaps may be bridged)
+        t = time.perf_counter()
+        for lid, poly in geo.items():
+            gaps = narrow_gaps(poly, grid_size_mm)
+            if gaps:
+                name = stackup.get("copper", {}).get(lid, {}).get("name", str(lid))
+                msg = gap_warning(net, name, gaps, grid_size_mm)
+                result.warnings.append(msg)
+                self.log(f"  {msg}")
+        timings["check"] = time.perf_counter() - t
+
+        t = time.perf_counter()
+        mesher = Mesher(self.board, debug=self.debug, log_callback=self.log)
+        mesh = mesher.generate_mesh(net, geo, stackup, grid_size_mm=grid_size_mm)
+        timings["mesh"] = time.perf_counter() - t
+        if len(mesh.nodes) == 0:
+            self.log(f"  Skipping {net}: Mesh empty.")
+            return None
+        return mesh, timings
+
+    def _solve(self, net, mesh, sources, loads, timings, role):
+        """Solve one mesh; RailResult or None."""
+        if not sources:
+            self.log(f"  Warning: No sources for {net}. Skipping solve.")
+            return None
+        t = time.perf_counter()
+        solver = Solver(debug=self.debug, log_callback=self.log)
+        results = solver.solve(mesh, sources, loads)
+        timings["solve"] = time.perf_counter() - t
+        if not results:
+            self.log(f"  Solved {net}: No result. [{format_timings(timings)}]")
+            return None
+        v_vals = list(results.values())
+        rr = RailResult(net, mesh, results, min(v_vals), max(v_vals), timings, role)
+        what = "Rise" if role == "return" else "Drop"
+        self.log(f"  Solved {net}: {what} {rr.drop:.4f} V "
+                 f"[{len(mesh.nodes):,} nodes, {rr.elapsed_s:.2f} s: {format_timings(timings)}]")
+        return rr
+
+    def _mean_voltage(self, rail_result, ref_des, pad_names):
+        nodes = self.get_mesh_nodes(rail_result.mesh, ref_des, pad_names)
+        return _mean([rail_result.results.get(n) for n in nodes])
+
+    def _solve_return_net(self, net, supply_rails, rail_by_name, reg_currents, extractor, stackup,
+                          grid_size_mm, result):
+        """Simulate return net `net` with the return currents of every rail using it."""
+        users = [r for r in supply_rails if r.return_net_name == net]
+        self.log(f"Processing Return Net: {net} (for {', '.join(r.net_name for r in users) or 'no rail'})")
+
+        # Reference: return pins of the top-level sources (rails with an explicit source)
+        refs = [(r, s) for r in users for s in r.sources if s.return_pad_names]
+        if not refs:
+            msg = (f"WARNING: return net {net}: no source has a return pin on it, so it has no 0 V "
+                   f"reference and is not simulated; loads on it are reported without return path.")
+            result.warnings.append(msg)
+            self.log(f"  {msg}")
+            return None
+
+        meshed = self._mesh_net(net, extractor, stackup, grid_size_mm, result)
+        if meshed is None:
+            return None
+        mesh, timings = meshed
+
+        t = time.perf_counter()
+        sources, loads = [], []
+        for _rail, src in refs:
+            nodes = self.get_mesh_nodes(mesh, src.component_ref.ref_des, src.return_pad_names)
+            if not nodes:
+                self.log(f"  WARNING: Source {src.component_ref.ref_des} return pads {src.return_pad_names} "
+                         f"found NO mesh nodes on {net}!")
+            sources.extend({'node_id': n, 'voltage': 0.0} for n in nodes)
+
+        # Loads push their current into the return net (a negative draw)
+        for rail in users:
+            for load in rail.loads:
+                if not load.return_pad_names or not load.total_current:
+                    continue
+                nodes = self.get_mesh_nodes(mesh, load.component_ref.ref_des, load.return_pad_names)
+                if not nodes:
+                    self.log(f"  WARNING: Load {load.component_ref.ref_des} return pads {load.return_pad_names} "
+                             f"found NO mesh nodes on {net}!")
+                    continue
+                loads.extend({'node_id': n, 'current': -load.total_current / len(nodes)} for n in nodes)
+
+        # Regulator GND pins: the regulator draws I_out - I_in from the return net
+        for rail in supply_rails:
+            for reg in rail.child_regulators:
+                out_rail = rail_by_name.get(reg.output_rail_name)
+                if out_rail is None or out_rail.return_net_name != net:
+                    continue
+                i_in, i_out = reg_currents.get(id(reg), (0.0, 0.0))
+                if not reg.gnd_pad_names:
+                    if i_out:
+                        self.log(f"  Note: regulator {reg.name} has no GND pin: its ground current "
+                                 f"({(i_out - i_in) * 1e3:.0f} mA) is not modelled on {net}.")
+                    continue
+                draw = i_out - i_in
+                if abs(draw) < 1e-12:
+                    continue
+                nodes = self.get_mesh_nodes(mesh, reg.gnd_ref_des or reg.output_ref_des, reg.gnd_pad_names)
+                if not nodes:
+                    self.log(f"  WARNING: Regulator {reg.name} GND pads {reg.gnd_pad_names} found NO mesh nodes on {net}!")
+                    continue
+                loads.extend({'node_id': n, 'current': draw / len(nodes)} for n in nodes)
+        timings["setup"] = time.perf_counter() - t
+
+        return self._solve(net, mesh, sources, loads, timings, "return")
+
+
+def _mean(values):
+    vals = [v for v in values if v is not None]
+    return float(np.mean(vals)) if vals else None
+
+
+def format_load_report(rep: LoadReport) -> str:
+    """e.g. '3.2410 V (nominal 3.300 V: -59.0 mV; supply -41.0 mV, return +18.0 mV on GND)'."""
+    if rep.v_load is None:
+        return "no result"
+    total = (rep.v_load - rep.nominal_v) * 1e3
+    supply = (rep.v_supply - rep.nominal_v) * 1e3
+    text = f"{rep.v_load:.4f} V (nominal {rep.nominal_v:.3f} V: {total:+.1f} mV"
+    if rep.v_return is not None:
+        text += f"; supply {supply:+.1f} mV, return {rep.v_return * 1e3:+.1f} mV on {rep.return_net}"
+    return text + ")"

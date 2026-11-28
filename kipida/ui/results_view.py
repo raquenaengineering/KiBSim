@@ -372,7 +372,7 @@ class RailResultsWidget(QTabWidget):
         layer_order = list((stackup or {}).get("layer_order", []))
 
         grids = mesh_to_layer_grids(rail_result.mesh, rail_result.results)
-        levels = drop_levels(rail_result.v_max, drop_pct, rail_result.v_min)
+        levels = self._levels(drop_pct)
 
         layer_names = {lid: copper.get(lid, {}).get("name", str(lid)) for lid in grids}
         self.view_3d = Rail3DView(grids, layer_order, levels, outline=board_outline, layer_names=layer_names)
@@ -386,8 +386,16 @@ class RailResultsWidget(QTabWidget):
             self.layer_plots.append(plot)
             self.addTab(plot, name)
 
+    def _levels(self, drop_pct):
+        """Colour range. A return net (e.g. GND) runs from 0 V at its reference up to the
+        ground rise: always its full range (a % of the maximum would hide most of it)."""
+        r = self.rail_result
+        if getattr(r, "role", "supply") == "return":
+            return drop_levels(0.0, drop_pct, r.v_min) if r.v_max - r.v_min < 1e-9 else (r.v_min, r.v_max)
+        return drop_levels(r.v_max, drop_pct, r.v_min)
+
     def set_drop_pct(self, drop_pct):
-        lo, hi = drop_levels(self.rail_result.v_max, drop_pct, self.rail_result.v_min)
+        lo, hi = self._levels(drop_pct)
         self.view_3d.set_levels(lo, hi)
         for plot in self.layer_plots:
             plot.set_levels(lo, hi)
