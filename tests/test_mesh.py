@@ -3,7 +3,7 @@ import unittest
 
 from shapely.geometry import Polygon
 
-from kipida.simulation.mesh import Mesher
+from kibsim.simulation.mesh import Mesher
 
 
 class FakeNet:

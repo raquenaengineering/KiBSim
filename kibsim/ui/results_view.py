@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QPoint, QRectF, QSignalBlocker
 from PySide6.QtGui import QVector4D
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget
 
-from kipida.visualization.layer_grid import LayerGrid, mesh_to_layer_grids
+from kibsim.visualization.layer_grid import LayerGrid, mesh_to_layer_grids
 
 pg.setConfigOptions(imageAxisOrder="col-major", antialias=False)
 

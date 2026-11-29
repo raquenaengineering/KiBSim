@@ -3,7 +3,7 @@ import sys
 import math
 from itertools import repeat
 
-from kipida.kicad.padstack import copper_diameter_mm, copper_size_mm, drill_diameter_mm
+from kibsim.kicad.padstack import copper_diameter_mm, copper_size_mm, drill_diameter_mm
 
 # Use explicit check if needed, but we assume kipy objects are passed
 def to_mm(val):

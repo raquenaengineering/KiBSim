@@ -2,8 +2,8 @@ import unittest
 
 import numpy as np
 
-from kipida.simulation.mesh import Mesh
-from kipida.visualization.layer_grid import mesh_to_layer_grids
+from kibsim.simulation.mesh import Mesh
+from kibsim.visualization.layer_grid import mesh_to_layer_grids
 
 
 def _mesh():

@@ -2,7 +2,7 @@ import json
 from typing import List
 from pathlib import Path
 
-from kipida.core.models import PowerRail, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
+from kibsim.core.models import PowerRail, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
 
 CONFIG_VERSION = "1.0"
 

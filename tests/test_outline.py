@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from kipida.kicad.outline import EDGE_CUTS_LAYER, arc_points, extract_board_outline, shape_to_polylines
+from kibsim.kicad.outline import EDGE_CUTS_LAYER, arc_points, extract_board_outline, shape_to_polylines
 
 MM = 1_000_000  # nm per mm
 F_CU = 3

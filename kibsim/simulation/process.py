@@ -19,8 +19,8 @@ import traceback
 
 import numpy as np
 
-from kipida.simulation.mesh import Mesh
-from kipida.simulation.system import PowerTreeCycleError, RailResult, SystemResult, SystemSimulator
+from kibsim.simulation.mesh import Mesh
+from kibsim.simulation.system import PowerTreeCycleError, RailResult, SystemResult, SystemSimulator
 
 KICAD_TIMEOUT_MS = 60000  # large boards: geometry requests can take a while
 
@@ -58,7 +58,7 @@ def run_simulation(queue, rails, grid_size_mm, debug, expected_board=None):
     """
     try:
         import kipy
-        from kipida.kicad.board_identity import board_identity, mismatch_message
+        from kibsim.kicad.board_identity import board_identity, mismatch_message
         board = kipy.KiCad(timeout_ms=KICAD_TIMEOUT_MS).get_board()
         found = board_identity(board)
         if expected_board and found != expected_board:

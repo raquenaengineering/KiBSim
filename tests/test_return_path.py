@@ -5,9 +5,9 @@ Real extractor, mesher and solver; only the board is faked (kipy-shaped objects)
 import unittest
 from unittest import mock
 
-from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
-from kipida.kicad.extractor import GeometryExtractor
-from kipida.simulation import system
+from kibsim.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
+from kibsim.kicad.extractor import GeometryExtractor
+from kibsim.simulation import system
 from tests.test_pads_vias import B_CU, F_CU, MM, Board, Footprint, Net, Pad, V
 
 RHO, T = 1.68e-5, 0.035
@@ -157,14 +157,14 @@ class TestRegulatorGround(unittest.TestCase):
 
 class TestReturnPinHelpers(unittest.TestCase):
     def test_default_return_net(self):
-        from kipida.core.return_path import default_return_net, ground_nets
+        from kibsim.core.return_path import default_return_net, ground_nets
         self.assertEqual(default_return_net(["+5V", "AGND", "GND", "VCC"]), "GND")
         self.assertEqual(default_return_net(["+5V", "PGND", "AGND_SENSE"]), "PGND")
         self.assertEqual(default_return_net(["+5V", "VCC"]), "")
         self.assertEqual(ground_nets(["GND", "+5V", "AGND"]), ["GND", "AGND"])
 
     def test_fill_return_pins(self):
-        from kipida.core.return_path import fill_return_pins
+        from kibsim.core.return_path import fill_return_pins
         v5 = PowerRail("5V", 5.0, return_net_name="GND")
         v5.add_source(UnifiedSource(ComponentRef("J1"), ["1"]))
         v5.add_load(UnifiedLoad(ComponentRef("U1"), 1.0, ["VDD"]))
@@ -184,7 +184,7 @@ class TestPanelReturnNet(unittest.TestCase):
     def test_choosing_a_return_net_fills_the_return_pins(self):
         from PySide6.QtWidgets import QApplication
         QApplication.instance() or QApplication([])
-        from kipida.ui.power_tree_panel import NO_RETURN, PowerTreePanel
+        from kibsim.ui.power_tree_panel import NO_RETURN, PowerTreePanel
 
         class Pad:
             def __init__(self, n):

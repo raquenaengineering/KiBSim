@@ -4,8 +4,8 @@ import unittest
 from shapely.geometry import LineString, Point, box
 from shapely.ops import unary_union
 
-from kipida.simulation.grid_check import gap_warning, narrow_gaps
-from kipida.simulation.mesh import Mesher
+from kibsim.simulation.grid_check import gap_warning, narrow_gaps
+from kibsim.simulation.mesh import Mesher
 
 
 class _Board:

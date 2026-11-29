@@ -13,10 +13,10 @@ import unittest
 
 from shapely.geometry import box
 
-from kipida.kicad.extractor import GeometryExtractor
-from kipida.kicad.padstack import angle_degrees, copper_diameter_mm, drill_diameter_mm
-from kipida.simulation.mesh import Mesher
-from kipida.simulation.solver import Solver
+from kibsim.kicad.extractor import GeometryExtractor
+from kibsim.kicad.padstack import angle_degrees, copper_diameter_mm, drill_diameter_mm
+from kibsim.simulation.mesh import Mesher
+from kibsim.simulation.solver import Solver
 
 MM = 1_000_000
 F_CU, B_CU = 3, 34  # KiCad 9/10 protobuf layer ids
@@ -150,7 +150,7 @@ class TestPadShapes(unittest.TestCase):
 
 class TestExactPadShapes(unittest.TestCase):
     def test_kicad_polygons_preferred_and_fallback_on_error(self):
-        from kipida.kicad import extractor as ex_mod
+        from kibsim.kicad import extractor as ex_mod
 
         class PolyLine:
             def __init__(self, pts):

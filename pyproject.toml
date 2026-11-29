@@ -3,8 +3,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kipida"
-dynamic = ["version"]  # single source: kipida/__init__.py (__version__)
+name = "kibsim"
+dynamic = ["version"]  # single source: kibsim/__init__.py (__version__)
 description = "KiBSim: KiCad Board Simulator (DC IR drop with return paths; formerly Ki-PIDA)"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -30,10 +30,10 @@ dependencies = [
 dev = ["pytest"]
 
 [tool.setuptools.dynamic]
-version = { attr = "kipida.__version__" }
+version = { attr = "kibsim.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["kipida*"]
+include = ["kibsim*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

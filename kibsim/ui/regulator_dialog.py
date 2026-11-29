@@ -4,8 +4,8 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
 )
 
-from kipida.core.models import generate_regulator_name
-from kipida.ui.component_selector import pad_name
+from kibsim.core.models import generate_regulator_name
+from kibsim.ui.component_selector import pad_name
 
 
 def _checked_texts(lst: QListWidget):

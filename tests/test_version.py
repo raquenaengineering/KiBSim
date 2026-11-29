@@ -3,8 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
-from kipida import __version__
-from kipida import version as v
+from kibsim import __version__
+from kibsim import version as v
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

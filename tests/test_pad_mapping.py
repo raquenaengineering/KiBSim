@@ -10,9 +10,9 @@ import unittest
 
 from shapely.geometry import box
 
-from kipida.kicad.extractor import GeometryExtractor
-from kipida.simulation.mesh import Mesher
-from kipida.simulation.system import SystemSimulator
+from kibsim.kicad.extractor import GeometryExtractor
+from kibsim.simulation.mesh import Mesher
+from kibsim.simulation.system import SystemSimulator
 from tests.test_pads_vias import B_CU, F_CU, Board, Footprint, Pad
 
 IN1_CU = 4

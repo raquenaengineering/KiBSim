@@ -6,7 +6,7 @@ times at other resolutions are what the estimate must predict.
 """
 import unittest
 
-from kipida.simulation.estimate import Calibration, estimate_seconds, format_duration
+from kibsim.simulation.estimate import Calibration, estimate_seconds, format_duration
 
 CAL_01MM = Calibration(
     grid_mm=0.1,
@@ -35,8 +35,8 @@ class TestEstimate(unittest.TestCase):
         self.assertAlmostEqual(estimate_seconds(CAL_01MM, 0.1), rails_and_overhead, places=6)
 
     def test_from_run(self):
-        from kipida.simulation.mesh import Mesh
-        from kipida.simulation.system import RailResult, SystemResult
+        from kibsim.simulation.mesh import Mesh
+        from kibsim.simulation.system import RailResult, SystemResult
         m = Mesh()
         m.nodes = list(range(1000))
         res = SystemResult(stackup={})

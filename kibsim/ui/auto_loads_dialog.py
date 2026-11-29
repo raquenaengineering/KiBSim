@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from kipida.core.auto_loads import CONNECTOR, IGNORED, LINK, LOAD, UNKNOWN
+from kibsim.core.auto_loads import CONNECTOR, IGNORED, LINK, LOAD, UNKNOWN
 
 ROLE_LABEL = {LOAD: "Load", UNKNOWN: "Unknown", CONNECTOR: "Connector", LINK: "Link", IGNORED: "Ignored"}
 ROLE_COLOR = {LOAD: None, UNKNOWN: "#8a5a00", CONNECTOR: "#8a5a00", LINK: "#777777", IGNORED: "#9a9a9a"}

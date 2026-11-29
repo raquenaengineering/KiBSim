@@ -1,6 +1,6 @@
 import unittest
 
-from kipida.core.models import generate_regulator_name
+from kibsim.core.models import generate_regulator_name
 
 class TestRegulatorNaming(unittest.TestCase):
     def test_same_component(self):

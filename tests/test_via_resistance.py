@@ -15,7 +15,7 @@ import scipy.sparse
 import scipy.sparse.linalg
 from shapely.geometry import box
 
-from kipida.simulation.mesh import Mesher
+from kibsim.simulation.mesh import Mesher
 from tests.test_pads_vias import Board, Via
 
 F_CU, B_CU = 3, 34

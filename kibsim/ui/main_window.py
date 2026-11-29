@@ -14,13 +14,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from kipida.simulation.estimate import Calibration, estimate_seconds, format_duration
-from kipida.simulation.process import run_simulation
-from kipida.simulation.system import PowerTreeCycleError, format_load_report, format_timings
-from kipida.ui.power_tree_panel import PowerTreePanel
-from kipida.ui.results_view import RAIL_TAB_COLOR, RailResultsWidget, highlight_active_tab
-from kipida.kicad.board_identity import BoardMismatchError, board_identity
-from kipida.version import get_full_version, get_window_title
+from kibsim.simulation.estimate import Calibration, estimate_seconds, format_duration
+from kibsim.simulation.process import run_simulation
+from kibsim.simulation.system import PowerTreeCycleError, format_load_report, format_timings
+from kibsim.ui.power_tree_panel import PowerTreePanel
+from kibsim.ui.results_view import RAIL_TAB_COLOR, RailResultsWidget, highlight_active_tab
+from kibsim.kicad.board_identity import BoardMismatchError, board_identity
+from kibsim.version import get_full_version, get_window_title
 
 
 def window_title(identity):
@@ -123,7 +123,7 @@ class SimulationWorker(QThread):
         q = ctx.Queue()
         kwargs = {"expected_board": self.expected_board} if self.expected_board else {}
         self._process = ctx.Process(target=self.target, args=(q, self.rails, self.grid_size_mm, self.debug),
-                                    kwargs=kwargs, name="kipida-simulation", daemon=True)
+                                    kwargs=kwargs, name="kibsim-simulation", daemon=True)
         finished = False
         try:
             self._process.start()

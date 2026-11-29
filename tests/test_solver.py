@@ -14,7 +14,7 @@ class MockMesh:
 
 class TestSolver(unittest.TestCase):
     def setUp(self):
-        from kipida.simulation.solver import Solver
+        from kibsim.simulation.solver import Solver
         self.solver_class = Solver
 
     def test_series_resistors(self):

@@ -1,7 +1,7 @@
 import logging
 import math
 
-from kipida.kicad.padstack import angle_degrees, copper_diameter_mm
+from kibsim.kicad.padstack import angle_degrees, copper_diameter_mm
 try:
     from shapely.geometry import LineString, Polygon, MultiPolygon, Point, box
     from shapely.ops import unary_union
@@ -37,7 +37,7 @@ def _is_pad_shape(shape, code):
 
 def _kicad_polygon_to_shapely(kicad_poly):
     """kipy PolygonWithHoles (nm, may contain arcs) -> shapely Polygon in mm, or None."""
-    from kipida.kicad.outline import polyline_points  # mm, arcs flattened
+    from kibsim.kicad.outline import polyline_points  # mm, arcs flattened
     try:
         shell = polyline_points(kicad_poly.outline)
         holes = [polyline_points(h) for h in kicad_poly.holes]
@@ -53,7 +53,7 @@ class GeometryExtractor:
         self.board = board
         self.debug = debug
         self.log_callback = log_callback
-        self.logger = logging.getLogger('KiPIDA.GeometryExtractor')
+        self.logger = logging.getLogger('KiBSim.GeometryExtractor')
         if debug:
             self.logger.setLevel(logging.DEBUG)
             # Clear any existing handlers to avoid duplicates

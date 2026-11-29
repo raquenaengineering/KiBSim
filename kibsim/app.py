@@ -9,14 +9,14 @@ import kipy.board
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from kipida.ui.main_window import MainWindow
-from kipida.version import get_full_version
+from kibsim.ui.main_window import MainWindow
+from kibsim.version import get_full_version
 
 def main():
     # Setup logging to file for debugging
-    log_file = os.path.join(tempfile.gettempdir(), 'kipida_entry.log')
+    log_file = os.path.join(tempfile.gettempdir(), 'kibsim_entry.log')
     logging.basicConfig(filename=log_file, level=logging.DEBUG, filemode='w')
-    logger = logging.getLogger("KiPIDA")
+    logger = logging.getLogger("KiBSim")
     logger.info(f"KiBSim {get_full_version()} Entry Point Started")
     
     # 1. Connect to KiCad
@@ -147,7 +147,7 @@ def _run_app(app, board, project, initial_logs, early_log, logger):
     resources = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources")
     icon = QIcon()
     for size in (24, 48):  # Qt picks the best size for title bar / taskbar
-        path = os.path.join(resources, f"kipida-{size}.png")
+        path = os.path.join(resources, f"kibsim-{size}.png")
         if os.path.exists(path):
             icon.addFile(path)
     if not icon.isNull():

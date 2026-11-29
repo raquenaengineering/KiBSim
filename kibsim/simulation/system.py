@@ -12,12 +12,12 @@ from typing import Callable, Dict, List, Optional
 import numpy as np
 import shapely
 
-from kipida.core.models import PowerRail, VoltageRegulator
-from kipida.kicad.extractor import GeometryExtractor
-from kipida.kicad.outline import extract_board_outline
-from kipida.simulation.grid_check import gap_warning, narrow_gaps
-from kipida.simulation.mesh import Mesher, Mesh
-from kipida.simulation.solver import Solver
+from kibsim.core.models import PowerRail, VoltageRegulator
+from kibsim.kicad.extractor import GeometryExtractor
+from kibsim.kicad.outline import extract_board_outline
+from kibsim.simulation.grid_check import gap_warning, narrow_gaps
+from kibsim.simulation.mesh import Mesher, Mesh
+from kibsim.simulation.solver import Solver
 
 
 class PowerTreeCycleError(ValueError):

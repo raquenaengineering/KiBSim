@@ -2,7 +2,7 @@
 
 They run in a real child process (multiprocessing 'spawn'), so they must be
 module-level functions in an importable module. Same signature and messages
-as kipida.simulation.process.run_simulation.
+as kibsim.simulation.process.run_simulation.
 """
 import os
 import time

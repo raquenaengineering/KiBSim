@@ -18,7 +18,7 @@ import scipy.sparse.linalg
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Polygon, box
 
-from kipida.simulation.mesh import Mesher, face_fractions
+from kibsim.simulation.mesh import Mesher, face_fractions
 
 RHO = 1.68e-5          # Ohm mm
 T = 0.035              # mm

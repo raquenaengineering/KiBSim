@@ -6,7 +6,7 @@ from unittest import mock
 import numpy as np
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from kipida.core.models import PowerRail
+from kibsim.core.models import PowerRail
 from tests import sim_targets
 
 app = QApplication.instance() or QApplication([])
@@ -34,7 +34,7 @@ class WorkerHarness:
     """Runs a SimulationWorker and records its signals."""
 
     def __init__(self, target):
-        from kipida.ui.main_window import SimulationWorker
+        from kibsim.ui.main_window import SimulationWorker
         self.events = []
         self.worker = SimulationWorker(RAILS, 0.1, False, target=target)
         self.worker.log_message.connect(lambda m: self.events.append(("log", m)))
@@ -78,7 +78,7 @@ class TestSimulationWorker(unittest.TestCase):
         self.assertIn("exit code 3", str(h.events[-1][1]))
 
     def test_cycle_error_keeps_its_type(self):
-        from kipida.simulation.system import PowerTreeCycleError
+        from kibsim.simulation.system import PowerTreeCycleError
         h = WorkerHarness(sim_targets.cycle)
         self.assertEqual(h.run(), ["failed"])
         self.assertIsInstance(h.events[-1][1], PowerTreeCycleError)
@@ -86,7 +86,7 @@ class TestSimulationWorker(unittest.TestCase):
 
 class TestMainWindowStop(unittest.TestCase):
     def setUp(self):
-        from kipida.ui.main_window import MainWindow
+        from kibsim.ui.main_window import MainWindow
         self.win = MainWindow(board_adapter=None, project=None)
         self.win.simulation_target = sim_targets.slow
         self.win.power_tree.rails = list(RAILS)
@@ -180,10 +180,10 @@ class TestMainWindowStop(unittest.TestCase):
 
 class TestSlimResult(unittest.TestCase):
     def test_compact_result_gives_identical_layer_grids(self):
-        from kipida.simulation.mesh import Mesh
-        from kipida.simulation.process import slim_result
-        from kipida.simulation.system import RailResult, SystemResult
-        from kipida.visualization.layer_grid import mesh_to_layer_grids
+        from kibsim.simulation.mesh import Mesh
+        from kibsim.simulation.process import slim_result
+        from kibsim.simulation.system import RailResult, SystemResult
+        from kibsim.visualization.layer_grid import mesh_to_layer_grids
         m = Mesh()
         m.grid_origin, m.grid_step = (1.0, 2.0), 0.5
         res = {}

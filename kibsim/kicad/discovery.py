@@ -1,6 +1,6 @@
 import re
 
-from kipida.core.models import PowerRail, UnifiedSource, UnifiedLoad, ComponentRef
+from kibsim.core.models import PowerRail, UnifiedSource, UnifiedLoad, ComponentRef
 
 class NetDiscoverer:
     """
@@ -277,10 +277,10 @@ class NetDiscoverer:
     def get_component_details(self, net_name):
         """Components with a pad on net_name, for load proposals.
 
-        Returns a list of kipida.core.auto_loads.ComponentOnRail: reference,
+        Returns a list of kibsim.core.auto_loads.ComponentOnRail: reference,
         value, the pad numbers on this net, and the nets of the other pads.
         """
-        from kipida.core.auto_loads import ComponentOnRail
+        from kibsim.core.auto_loads import ComponentOnRail
 
         def board_items(attr_name):
             if hasattr(self.board, attr_name):

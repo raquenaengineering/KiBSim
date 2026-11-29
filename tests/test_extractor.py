@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from kipida.kicad.extractor import GeometryExtractor
+from kibsim.kicad.extractor import GeometryExtractor
 
 
 class FakeNet:

@@ -1,8 +1,8 @@
 """Choosing return nets and finding return pins (pads on the return net of the same footprint)."""
 from typing import Dict, Iterable, List
 
-from kipida.core.auto_loads import is_ground
-from kipida.core.models import PowerRail
+from kibsim.core.auto_loads import is_ground
+from kibsim.core.models import PowerRail
 
 
 def ground_nets(nets: Iterable[str]) -> List[str]:

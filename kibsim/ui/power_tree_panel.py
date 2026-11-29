@@ -7,18 +7,18 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from kipida.core.auto_loads import ComponentOnRail, classify, is_ground
-from kipida.core.config_manager import load_config, save_config
-from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
-from kipida.core.return_path import default_return_net, fill_return_pins, ground_nets
+from kibsim.core.auto_loads import ComponentOnRail, classify, is_ground
+from kibsim.core.config_manager import load_config, save_config
+from kibsim.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
+from kibsim.core.return_path import default_return_net, fill_return_pins, ground_nets
 
 NO_RETURN = "(none)"
 CONFIG_SUFFIX = ".kibsim.json"       # <project>.kibsim.json next to the .kicad_pro
 OLD_CONFIG_SUFFIX = ".kipida.json"   # written by Ki-PIDA before the rename: still read
-from kipida.kicad.discovery import NetDiscoverer
-from kipida.ui.auto_loads_dialog import AutoLoadsDialog
-from kipida.ui.component_selector import ComponentSelectorDialog, pad_name
-from kipida.ui.regulator_dialog import RegulatorDialog
+from kibsim.kicad.discovery import NetDiscoverer
+from kibsim.ui.auto_loads_dialog import AutoLoadsDialog
+from kibsim.ui.component_selector import ComponentSelectorDialog, pad_name
+from kibsim.ui.regulator_dialog import RegulatorDialog
 
 
 class NetSelectionDialog(QDialog):

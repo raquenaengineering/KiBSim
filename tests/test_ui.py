@@ -4,7 +4,7 @@ import unittest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, VoltageRegulator
+from kibsim.core.models import ComponentRef, PowerRail, UnifiedLoad, VoltageRegulator
 
 app = QApplication.instance() or QApplication([])
 
@@ -27,7 +27,7 @@ class FakeDiscoverer:
 
 class TestComponentSelector(unittest.TestCase):
     def setUp(self):
-        from kipida.ui.component_selector import ComponentSelectorDialog
+        from kibsim.ui.component_selector import ComponentSelectorDialog
         self.dlg = ComponentSelectorDialog(None, "Select", "+5V", FakeDiscoverer.nets["+5V"])
 
     def test_load_all_pads(self):
@@ -48,7 +48,7 @@ class TestComponentSelector(unittest.TestCase):
 
 class TestComponentSelectorReturnPins(unittest.TestCase):
     def setUp(self):
-        from kipida.ui.component_selector import ComponentSelectorDialog
+        from kibsim.ui.component_selector import ComponentSelectorDialog
         self.dlg = ComponentSelectorDialog(None, "Select", "+5V", FakeDiscoverer.nets["+5V"], return_net="GND",
                                            return_pads={"U1": ["3", "EP"], "J1": ["2"]})
 
@@ -67,7 +67,7 @@ class TestComponentSelectorReturnPins(unittest.TestCase):
 
 class TestRegulatorDialog(unittest.TestCase):
     def test_prepopulate_round_trip(self):
-        from kipida.ui.regulator_dialog import RegulatorDialog
+        from kibsim.ui.regulator_dialog import RegulatorDialog
         reg = VoltageRegulator(name="old", input_rail_name="+5V", input_ref_des="U1", input_pad_names=["2"],
                                output_rail_name="+3V3", output_ref_des="U1", output_pad_names=["5"],
                                reg_type="SWITCHING", efficiency=0.9)
@@ -83,7 +83,7 @@ class TestRegulatorDialog(unittest.TestCase):
         self.assertFalse(dlg.box_gnd.isEnabled())            # output rail has no return net
 
     def test_gnd_pin_on_return_net(self):
-        from kipida.ui.regulator_dialog import RegulatorDialog
+        from kibsim.ui.regulator_dialog import RegulatorDialog
         reg = VoltageRegulator(name="old", input_rail_name="+5V", input_ref_des="U1", input_pad_names=["2"],
                                output_rail_name="+3V3", output_ref_des="U1", output_pad_names=["5"],
                                gnd_ref_des="U1", gnd_pad_names=["EP"])
@@ -101,8 +101,8 @@ class TestRegulatorDialog(unittest.TestCase):
 
 class TestResultsView(unittest.TestCase):
     def _rail_result(self):
-        from kipida.simulation.mesh import Mesh
-        from kipida.simulation.system import RailResult
+        from kibsim.simulation.mesh import Mesh
+        from kibsim.simulation.system import RailResult
         m = Mesh()
         m.grid_origin, m.grid_step = (0.0, 0.0), 1.0
         res = {}
@@ -114,14 +114,14 @@ class TestResultsView(unittest.TestCase):
         return RailResult("+3V3", m, res, min(res.values()), max(res.values()))
 
     def test_tabs_follow_stackup_order(self):
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         # KiCad 9+ ids: F.Cu=0, B.Cu=2 -> stackup order must win over id order
         stackup = {'copper': {0: {'name': 'F.Cu'}, 2: {'name': 'B.Cu'}}, 'layer_order': [0, 2]}
         view = RailResultsWidget(self._rail_result(), stackup, drop_pct=5.0)
         self.assertEqual([view.tabText(i) for i in range(view.count())], ["3D View", "F.Cu", "B.Cu"])
 
     def test_drop_pct_updates_levels_and_hover(self):
-        from kipida.ui.results_view import RailResultsWidget, drop_levels
+        from kibsim.ui.results_view import RailResultsWidget, drop_levels
         view = RailResultsWidget(self._rail_result(), {'copper': {}, 'layer_order': []}, drop_pct=5.0)
         plot = view.layer_plots[0]
         self.assertEqual(tuple(round(v, 6) for v in plot.color_bar.levels()), tuple(round(v, 6) for v in drop_levels(3.3, 5.0)))
@@ -133,8 +133,8 @@ class TestResultsView(unittest.TestCase):
         self.assertIn("no copper", plot.readout_text(5.0, 5.0))
 
     def test_3d_texture_transparent_outside_copper(self):
-        from kipida.ui.results_view import grid_to_rgba
-        from kipida.visualization.layer_grid import mesh_to_layer_grids
+        from kibsim.ui.results_view import grid_to_rgba
+        from kibsim.visualization.layer_grid import mesh_to_layer_grids
         r = self._rail_result()
         r.mesh.node_map[(3, 2, 0)] = 99  # widen the grid: cells in between have no copper
         r.results[99] = 3.3
@@ -147,7 +147,7 @@ class TestResultsView(unittest.TestCase):
 
     def test_board_outline_drawn_on_all_views(self):
         import numpy as np
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         outline = [np.array([(-5, -5), (20, -5), (20, 10), (-5, 10), (-5, -5)], float)]
         stackup = {'copper': {0: {'name': 'F.Cu'}, 2: {'name': 'B.Cu'}}, 'layer_order': [0, 2]}
         view = RailResultsWidget(self._rail_result(), stackup, drop_pct=5.0, board_outline=outline)
@@ -164,7 +164,7 @@ class TestResultsView(unittest.TestCase):
 
     def test_3d_view_has_linked_color_legend(self):
         import numpy as np
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         view = RailResultsWidget(self._rail_result(), {}, drop_pct=5.0)
         v3d = view.view_3d
         if not v3d.planes:
@@ -184,12 +184,12 @@ class TestResultsView(unittest.TestCase):
         self.assertFalse(np.array_equal(before, item.data))
 
     def test_no_outline_is_fine(self):
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         view = RailResultsWidget(self._rail_result(), {}, drop_pct=5.0, board_outline=[])
         self.assertIsNone(view.layer_plots[0].outline_item)
 
     def test_ground_rail_uses_its_actual_range(self):
-        from kipida.ui.results_view import drop_levels
+        from kibsim.ui.results_view import drop_levels
         # GND: max 0 V, min -1.1 mV. "5 % of 0 V" is no range at all; use the data range.
         self.assertEqual(drop_levels(0.0, 5.0, v_min=-0.0011), (-0.0011, 0.0))
         # Normal rails keep the Max Drop % behaviour
@@ -198,7 +198,7 @@ class TestResultsView(unittest.TestCase):
         self.assertEqual(hi, 24.0)
 
     def test_zero_drop_rail_does_not_break_levels(self):
-        from kipida.ui.results_view import drop_levels
+        from kibsim.ui.results_view import drop_levels
         lo, hi = drop_levels(3.3, 0.0)
         self.assertLess(lo, hi)
 
@@ -206,8 +206,8 @@ class TestResultsView(unittest.TestCase):
 def _two_rail_result():
     """SystemResult with rails +5V and +3V3 on F.Cu/B.Cu, plus a board outline."""
     import numpy as np
-    from kipida.simulation.mesh import Mesh
-    from kipida.simulation.system import RailResult, SystemResult
+    from kibsim.simulation.mesh import Mesh
+    from kibsim.simulation.system import RailResult, SystemResult
     result = SystemResult(stackup={'copper': {0: {'name': 'F.Cu'}, 2: {'name': 'B.Cu'}}, 'layer_order': [0, 2]})
     for name, v in (("+5V", 5.0), ("+3V3", 3.3)):
         m = Mesh()
@@ -228,7 +228,7 @@ class TestConfigFileName(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from types import SimpleNamespace
-        from kipida.ui.power_tree_panel import PowerTreePanel
+        from kibsim.ui.power_tree_panel import PowerTreePanel
         with tempfile.TemporaryDirectory() as d:
             panel = PowerTreePanel(board=None, project=SimpleNamespace(path=d, name="myboard"),
                                    log_callback=lambda m: None)
@@ -243,7 +243,7 @@ class TestConfigFileName(unittest.TestCase):
 
 class TestLogColours(unittest.TestCase):
     def test_levels_from_wording(self):
-        from kipida.ui.main_window import log_level
+        from kibsim.ui.main_window import log_level
         cases = {
             "ERROR: No board object connected.": "error",
             "System Solve Error: singular matrix": "error",
@@ -259,7 +259,7 @@ class TestLogColours(unittest.TestCase):
             self.assertEqual(log_level(msg), level, msg)
 
     def test_log_lines_coloured(self):
-        from kipida.ui.main_window import LOG_COLOURS, MainWindow
+        from kibsim.ui.main_window import LOG_COLOURS, MainWindow
         win = MainWindow(board_adapter=None, project=None)
         try:
             win.log_ctrl.clear()
@@ -280,7 +280,7 @@ class TestLogColours(unittest.TestCase):
 class TestShortcuts(unittest.TestCase):
     def setUp(self):
         from PySide6.QtTest import QTest
-        from kipida.ui.main_window import MainWindow
+        from kibsim.ui.main_window import MainWindow
         self.QTest = QTest
         self.win = MainWindow(board_adapter=None, project=None)
         self.win.system_result = _two_rail_result()
@@ -353,7 +353,7 @@ class TestShortcuts(unittest.TestCase):
         self.win.spin_drop_pct.setValue(12.0)
         self.press(Qt.Key.Key_2)
         self.assertEqual(built(), [True, True])
-        from kipida.ui.results_view import drop_levels
+        from kibsim.ui.results_view import drop_levels
         r = self.win.system_result.rails["+3V3"]
         plot = self.win._current_rail_view().layer_plots[0]
         self.assertEqual(tuple(round(v, 6) for v in plot.color_bar.levels()),
@@ -390,7 +390,7 @@ class TestShortcuts(unittest.TestCase):
             self.assertFalse(self.win.isFullScreen(), tab)
 
     def test_f_typed_in_a_text_field_stays_text(self):
-        from kipida.core.models import PowerRail
+        from kibsim.core.models import PowerRail
         self.win.tabs.setCurrentIndex(self.win.TAB_CONFIG)
         self.win.power_tree.rails = [PowerRail("+5V", 5.0)]
         self.win.power_tree._populate_rail_list(0)
@@ -405,7 +405,7 @@ class TestShortcuts(unittest.TestCase):
 class TestFit3D(unittest.TestCase):
     def test_board_fills_view_and_stays_inside(self):
         from PySide6.QtGui import QVector4D
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         result = _two_rail_result()
         view = RailResultsWidget(result.rails["+5V"], result.stackup, 5.0, board_outline=result.board_outline)
         v3d = view.view_3d
@@ -432,8 +432,8 @@ class TestFit3D(unittest.TestCase):
 
 def _layered_result():
     """F.Cu (id 0) copper only at cell (0,0); B.Cu (id 2) at (0,0) and (1,0). 1 mm grid."""
-    from kipida.simulation.mesh import Mesh
-    from kipida.simulation.system import RailResult
+    from kibsim.simulation.mesh import Mesh
+    from kibsim.simulation.system import RailResult
     m = Mesh()
     m.grid_origin, m.grid_step = (0.0, 0.0), 1.0
     volts = {(0, 0, 0): 3.30, (0, 0, 2): 3.28, (1, 0, 2): 3.25}
@@ -452,7 +452,7 @@ STACKUP_2L = {'copper': {0: {'name': 'F.Cu'}, 2: {'name': 'B.Cu'}}, 'layer_order
 class TestCursorReadout(unittest.TestCase):
     def test_2d_label_follows_cursor_over_copper_only(self):
         from PySide6.QtCore import QPointF
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         view = RailResultsWidget(_layered_result(), STACKUP_2L, 5.0)
         view.resize(700, 500)
         view.show()
@@ -472,7 +472,7 @@ class TestCursorReadout(unittest.TestCase):
 
     def test_3d_pick_returns_visible_layer(self):
         from PySide6.QtGui import QVector4D
-        from kipida.ui.results_view import RailResultsWidget
+        from kibsim.ui.results_view import RailResultsWidget
         view = RailResultsWidget(_layered_result(), STACKUP_2L, 5.0)
         v3d = view.view_3d
         if v3d.color_bar is None:
@@ -503,8 +503,8 @@ class TestCursorReadout(unittest.TestCase):
 
 class TestEstimateLabel(unittest.TestCase):
     def test_label_before_and_after_calibration(self):
-        from kipida.simulation.estimate import Calibration
-        from kipida.ui.main_window import MainWindow
+        from kibsim.simulation.estimate import Calibration
+        from kibsim.ui.main_window import MainWindow
         win = MainWindow(board_adapter=None, project=None)
         try:
             self.assertIn("run once to calibrate", win.lbl_estimate.text())
@@ -523,7 +523,7 @@ class TestEstimateLabel(unittest.TestCase):
 
 class TestMainWindow(unittest.TestCase):
     def test_build_and_show_rails(self):
-        from kipida.ui.main_window import MainWindow
+        from kibsim.ui.main_window import MainWindow
         win = MainWindow(board_adapter=None, project=None)
         try:
             self.assertTrue(win.windowTitle().startswith("KiBSim v"), win.windowTitle())

@@ -1,6 +1,6 @@
 """Version information shown to the user (window title, log).
 
-``__version__`` in ``kipida/__init__.py`` is the single source of the release
+``__version__`` in ``kibsim/__init__.py`` is the single source of the release
 number. When running from a git checkout (e.g. the plugins folder links to the
 repository), the exact commit is appended as a PEP 440 local version, e.g.
 ``0.5.1+g6fc1a1e``. The commit is read directly from the ``.git`` folder: the
@@ -8,7 +8,7 @@ repository), the exact commit is appended as a PEP 440 local version, e.g.
 """
 from pathlib import Path
 
-from kipida import __version__
+from kibsim import __version__
 
 APP_NAME = "KiBSim"          # KiCad Board Simulator (formerly Ki-PIDA, PySide6 edition)
 APP_SUBTITLE = "Board Simulator"

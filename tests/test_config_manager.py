@@ -4,8 +4,8 @@ import tempfile
 import os
 from pathlib import Path
 
-from kipida.core.config_manager import save_config, load_config
-from kipida.core.models import PowerRail, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
+from kibsim.core.config_manager import save_config, load_config
+from kibsim.core.models import PowerRail, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
 
 class TestConfigManager(unittest.TestCase):
     

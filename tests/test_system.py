@@ -1,10 +1,10 @@
-"""Tests for the multi-rail power-tree solve (kipida.simulation.system)."""
+"""Tests for the multi-rail power-tree solve (kibsim.simulation.system)."""
 import unittest
 from unittest import mock
 
-from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
-from kipida.simulation import system
-from kipida.simulation.mesh import Mesh
+from kibsim.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
+from kibsim.simulation import system
+from kibsim.simulation.mesh import Mesh
 
 
 def _reg(inp, out, reg_type="LINEAR", eff=0.85, name="U1"):

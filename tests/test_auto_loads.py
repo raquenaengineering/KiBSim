@@ -5,7 +5,7 @@ from unittest import mock
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from kipida.core.auto_loads import (
+from kibsim.core.auto_loads import (
     CONNECTOR, IGNORED, LINK, LOAD, UNKNOWN, ComponentOnRail, classify, is_ground, parse_resistance,
 )
 
@@ -80,7 +80,7 @@ class TestClassify(unittest.TestCase):
 
 class TestDialog(unittest.TestCase):
     def make(self):
-        from kipida.ui.auto_loads_dialog import AutoLoadsDialog
+        from kibsim.ui.auto_loads_dialog import AutoLoadsDialog
         proposals = classify([C("U1", "MCU", ["GND"]), C("U2", "LDO", ["GND"]), C("R1", "1K", ["GND"]),
                               C("C1", "1u", ["GND"])], 3.3, default_ic_current=0.01)
         return AutoLoadsDialog(None, "+3V3", 3.3, proposals, 0.01)
@@ -89,7 +89,7 @@ class TestDialog(unittest.TestCase):
         return next(i for i, p in enumerate(dlg.proposals) if p.ref == ref)
 
     def test_default_current_follows_spin_unless_edited(self):
-        from kipida.ui.auto_loads_dialog import COL_CURRENT
+        from kibsim.ui.auto_loads_dialog import COL_CURRENT
         dlg = self.make()
         dlg.table.item(self.row(dlg, "U2"), COL_CURRENT).setText("0.25")   # user edit
         dlg.spin_default.setValue(0.05)
@@ -98,7 +98,7 @@ class TestDialog(unittest.TestCase):
         self.assertEqual(dlg.table.item(self.row(dlg, "R1"), COL_CURRENT).text(), "0.0033")
 
     def test_ok_returns_ticked_rows(self):
-        from kipida.ui.auto_loads_dialog import COL_ADD
+        from kibsim.ui.auto_loads_dialog import COL_ADD
         dlg = self.make()
         dlg.table.item(self.row(dlg, "R1"), COL_ADD).setCheckState(Qt.CheckState.Unchecked)
         dlg._on_ok()
@@ -106,7 +106,7 @@ class TestDialog(unittest.TestCase):
         self.assertEqual(sorted(r for r, _p, _a in dlg.selected_loads()), ["U1", "U2"])
 
     def test_missing_current_blocks_ok(self):
-        from kipida.ui.auto_loads_dialog import COL_ADD, COL_CURRENT
+        from kibsim.ui.auto_loads_dialog import COL_ADD, COL_CURRENT
         dlg = self.make()
         c1 = self.row(dlg, "C1")
         dlg.table.item(c1, COL_ADD).setCheckState(Qt.CheckState.Checked)   # ticked an ignored part, no current
@@ -127,8 +127,8 @@ class FakeDiscoverer:
 
 class TestPanel(unittest.TestCase):
     def setUp(self):
-        from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
-        from kipida.ui.power_tree_panel import PowerTreePanel
+        from kibsim.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
+        from kibsim.ui.power_tree_panel import PowerTreePanel
         self.panel = PowerTreePanel(board=None)
         r33 = PowerRail("+3V3", 3.3)
         r33.add_source(UnifiedSource(ComponentRef("J1"), ["1"]))
@@ -153,7 +153,7 @@ class TestPanel(unittest.TestCase):
             dlg._on_ok()
             return QDialog.DialogCode.Accepted
 
-        with mock.patch("kipida.ui.auto_loads_dialog.AutoLoadsDialog.exec", fake_exec):
+        with mock.patch("kibsim.ui.auto_loads_dialog.AutoLoadsDialog.exec", fake_exec):
             self.panel.on_auto_add_loads()
         self.assertEqual(seen, {"U1": ["6"], "R1": ["1"], "C1": ["1"]})
         loads = {(l.component_ref.ref_des, tuple(l.pad_names)): l.total_current for l in self.panel.rails[0].loads}
@@ -164,7 +164,7 @@ class TestPanel(unittest.TestCase):
     def test_ground_rail_is_explained_not_proposed(self):
         self.panel._populate_rail_list(2)  # GND
         with mock.patch.object(QMessageBox, "information") as info, \
-             mock.patch("kipida.ui.auto_loads_dialog.AutoLoadsDialog.exec") as ex:
+             mock.patch("kibsim.ui.auto_loads_dialog.AutoLoadsDialog.exec") as ex:
             self.panel.on_auto_add_loads()
         info.assert_called_once()
         ex.assert_not_called()

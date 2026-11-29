@@ -1,7 +1,7 @@
 """Generate the KiBSim toolbar icon: Z-shaped trace, round pads, heat-map colouring.
 
 Geometry is defined on a 24x24 grid and rendered natively at each size, so the
-small icon stays crisp. Writes resources/kipida-24.png and kipida-48.png
+small icon stays crisp. Writes resources/kibsim-24.png and kibsim-48.png
 (referenced by plugin.json and the app window).
 
 Usage:
@@ -154,14 +154,14 @@ RESOURCES = Path(__file__).resolve().parent.parent / "resources"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out-dir", type=Path, default=RESOURCES, help="where to write kipida-<size>.png")
+    parser.add_argument("--out-dir", type=Path, default=RESOURCES, help="where to write kibsim-<size>.png")
     parser.add_argument("--preview", type=Path, help="also write a preview sheet PNG to this path")
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     icons = {s: render(s) for s in SIZES}
     for s, img in icons.items():
-        path = args.out_dir / f"kipida-{s}.png"
+        path = args.out_dir / f"kibsim-{s}.png"
         img.save(str(path))
         print("wrote", path)
     if args.preview:
