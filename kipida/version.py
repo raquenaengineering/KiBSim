@@ -10,8 +10,8 @@ from pathlib import Path
 
 from kipida import __version__
 
-EDITION = "PySide6"
-APP_NAME = "Ki-PIDA"
+APP_NAME = "KiBSim"          # KiCad Board Simulator (formerly Ki-PIDA, PySide6 edition)
+APP_SUBTITLE = "Board Simulator"
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,6 +54,6 @@ def get_full_version() -> str:
     return __version__
 
 
-def get_window_title(subtitle: str = "Power Integrity Analyzer") -> str:
-    """e.g. 'Ki-PIDA (PySide6 edition) v0.5.1+g6fc1a1e - Power Integrity Analyzer'."""
-    return f"{APP_NAME} ({EDITION} edition) v{get_full_version()} - {subtitle}"
+def get_window_title(subtitle: str = APP_SUBTITLE) -> str:
+    """e.g. 'KiBSim v0.5.1+g6fc1a1e - Board Simulator'."""
+    return f"{APP_NAME} v{get_full_version()} - {subtitle}"

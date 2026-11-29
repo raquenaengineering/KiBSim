@@ -1,6 +1,6 @@
-"""Which board Ki-PIDA is working on.
+"""Which board KiBSim is working on.
 
-Ki-PIDA can be started from KiCad's toolbar button or on its own (Start Ki-PIDA.bat,
+KiBSim can be started from KiCad's toolbar button or on its own (Start_KiBSim.bat,
 when KiCad does not launch plugins). Started on its own it is not tied to one KiCad
 window: it talks to whichever KiCad instance serves the API (on Windows only the
 first instance started does). The board's identity - its file path - is shown in
@@ -10,7 +10,7 @@ import os
 
 
 class BoardMismatchError(RuntimeError):
-    """The simulation reached a different board than the one Ki-PIDA was started on."""
+    """The simulation reached a different board than the one KiBSim was started on."""
 
 
 def board_identity(board):
@@ -29,7 +29,7 @@ def board_identity(board):
 
 
 def mismatch_message(expected, found):
-    return (f"The simulation reached a different board ({found or 'none'}) than the one Ki-PIDA was "
+    return (f"The simulation reached a different board ({found or 'none'}) than the one KiBSim was "
             f"started on ({expected}). Several KiCad windows may be open: on Windows only the first KiCad "
-            f"instance started serves plugins. Close the other KiCad windows, or start Ki-PIDA again "
+            f"instance started serves plugins. Close the other KiCad windows, or start KiBSim again "
             f"from the KiCad window with this board.")

@@ -1,12 +1,14 @@
-# Ki-PIDA (KiCad Power Integrity & Delivery Analyzer)
+# KiBSim (KiCad Board Simulator)
 
-Ki-PIDA is a native KiCad plugin designed for Direct Current (DC) Power Integrity (PI) analysis. It allows PCB designers to simulate voltage drops (IR drop), current densities, and thermal rise directly within the KiCad Pcbnew environment, eliminating the need for expensive proprietary tools or complex external workflows.
+KiBSim is a native KiCad plugin for simulating the board itself. It starts with Direct Current (DC) Power Integrity (PI) analysis: PCB designers can simulate voltage drops (IR drop) on power rails and their return paths, current densities, and thermal rise directly within the KiCad Pcbnew environment, without expensive proprietary tools or complex external workflows.
 
-## 🚀 Why Ki-PIDA?
+KiBSim was formerly called **Ki-PIDA** (KiCad Power Integrity & Delivery Analyzer). It started as a fork of Ki-PIDA by Kevin Bralten (see [Changes from the original Ki-PIDA](#-changes-from-the-original-ki-pida)) and was renamed as it grew beyond power integrity.
+
+## 🚀 Why KiBSim?
 
 Modern electronics operate with tight voltage margins. An IR drop of just 30mV can lead to system instability in sub-1.0V Socs. High current densities also pose thermal risks and reliability hazards like electromigration. 
 
-Ki-PIDA democratizes high-end PI analysis by:
+KiBSim democratizes high-end PI analysis by:
 - **Ensuring Stability:** Detect voltage violations at the layout stage.
 - **Reducing Iterations:** Identify "neck-down" regions and hotspots before prototyping.
 - **Seamless Workflow:** Interactive layout-driven analysis without leaving KiCad.
@@ -18,15 +20,16 @@ Ki-PIDA democratizes high-end PI analysis by:
 - **Hybrid 2.5D Solver:** Fast and accurate simulation using an optimized resistive mesh approach.
 - **Multi-Physics Support:** Coupled electro-thermal simulation to account for temperature-dependent copper resistivity.
 - **Multi-Rail Analysis:** Simulate complex power trees with nested regulators (Buck, LDO) and enforce correct dependency solving.
+- **Return Paths:** Each rail can return on its ground net (e.g. `GND`), simulated with the return currents of every rail on it. Each load's voltage is measured against its own ground pins, and regulators are referenced to their own GND pin.
 - **Project Persistence:** Automatically saves your power tree configuration (sources, loads, regulators) in the project directory, so you don't lose your setup.
 - **Visual Feedback:** Interactive heatmaps for voltage and current density, with dedicated tabs for each power rail in the system.
 
 ## 📦 Installation
 
-Ki-PIDA targets **KiCad 10**. Follow these steps to install and enable the plugin:
+KiBSim targets **KiCad 10**. Follow these steps to install and enable the plugin:
 
 ### 1. Enable the KiCad API
-Ki-PIDA communicates with KiCad via the IPC-based API.
+KiBSim communicates with KiCad via the IPC-based API.
 1. Open KiCad.
 2. Go to **Preferences** > **Plugins**.
 3. Enable the API server.
@@ -41,10 +44,16 @@ Ki-PIDA communicates with KiCad via the IPC-based API.
 3. Copy the repository folder into the `plugins` directory (it must contain `plugin.json` at its top level).
 
 > [!NOTE]
-> Ki-PIDA brings all of its dependencies (including its PySide6 GUI) through `requirements.txt` and does not rely on anything bundled with KiCad. It works with KiCad 10's bundled Python 3.11 or any Python 3.11+ selected in KiCad's preferences. KiCad 11 no longer bundles Python: install Python yourself (the Windows installer offers it) and select it in KiCad's preferences.
+> KiBSim brings all of its dependencies (including its PySide6 GUI) through `requirements.txt` and does not rely on anything bundled with KiCad. It works with KiCad 10's bundled Python 3.11 or any Python 3.11+ selected in KiCad's preferences. KiCad 11 no longer bundles Python: install Python yourself (the Windows installer offers it) and select it in KiCad's preferences.
 
 > [!NOTE]
 > On first load, KiCad creates a dedicated Python virtual environment for the plugin and installs the packages listed in `requirements.txt`. The toolbar button appears only once that environment is ready. If it never appears, right-click the plugin's action in the PCB Editor preferences and choose **Recreate Plugin Environment**. The environment lives in `%LOCALAPPDATA%\KiCad\10.0\python-environments\` on Windows.
+
+> [!TIP]
+> **If the toolbar button does nothing:** KiCad 10 sometimes launches no plugin at all until the project is reopened (open another project, then yours again). You can also start KiBSim without the button: double-click `Start_KiBSim.bat` in the plugin folder while KiCad is running with your board open. The board KiBSim works on is shown in its window title.
+
+> [!NOTE]
+> **Renamed from Ki-PIDA:** the plugin identifier changed to `com.github.raquenaengineering.kibsim`, so KiCad builds a new Python environment for it on the first click (the old `…kipida-pyside6` one can be deleted). Configurations are now saved as `<project>.kibsim.json`; an older `<project>.kipida.json` is still read when there is no new file.
 
 ---
 
@@ -53,12 +62,13 @@ Ki-PIDA communicates with KiCad via the IPC-based API.
 Follow these steps to perform a DC Power Integrity analysis on your board.
 
 ### 1. Launch the Plugin
-Open your PCB layout in KiCad Pcbnew and click the **Ki-PIDA** icon in the top toolbar to open the analyzer.
+Open your PCB layout in KiCad Pcbnew and click the **KiBSim** icon in the top toolbar to open the simulator.
 
 ### 2. Review Discovered Power Rails
-- **Auto-Discovery:** Upon launch, Ki-PIDA scans your board for power rails and attempts to load any existing configuration from `kipida_config.json` in your project folder.
+- **Auto-Discovery:** Upon launch, KiBSim scans your board for power rails and loads any existing configuration from `<project>.kibsim.json` in your project folder.
 - **Add Roots:** Identify your main input rails (e.g., `+12V_IN`, `VBUS`).
-- **Define Regulators:** Use the **+ Regulator** button to create relationships between rails (e.g., `12V -> 5V`). Ki-PIDA supports:
+- **Return Net:** Choose the net each rail returns on (e.g., `GND`); its return pins are found automatically. `(none)` simulates the rail alone, with absolute voltages.
+- **Define Regulators:** Use the **+ Regulator** button to create relationships between rails (e.g., `12V -> 5V`). KiBSim supports:
     - **Linear Regulators (LDOs):** Pass current 1:1 from input to output.
     - **Switching Regulators (Buck/Boost):** Conserve power based on efficiency (e.g., 90%).
     - **Multi-Output Support:** Handle PMICs where one component drives multiple output rails.
@@ -101,6 +111,7 @@ Once "Simulation Success" appears, the UI will jump to the **Results** tab.
   | Key | Action |
   |---|---|
   | `1` – `9` | Show rail 1–9 (tabs are numbered), keeping the same view (e.g. F.Cu) |
+  | `Tab` / `Shift+Tab` | Next / previous rail, keeping the same view |
   | `←` / `→` | Previous / next view of the rail (3D, then each layer); stops at the first / last view |
   | `C` | Fit the board to the canvas (2D and 3D) |
   | `F` | Toggle full screen; `Esc` also leaves full screen |
@@ -112,7 +123,7 @@ Once "Simulation Success" appears, the UI will jump to the **Results** tab.
 
 ## 🛠️ Technical Overview (For Developers)
 
-Ki-PIDA is built on a modular architecture designed for performance and maintainability.
+KiBSim is built on a modular architecture designed for performance and maintainability. (The Python package is still called `kipida`; it will be renamed separately.)
 
 ### Project Layout
 ```
@@ -157,7 +168,7 @@ The tool utilizes a **Hybrid 2.5D Finite Difference Method (FDM)**. It represent
 
 ## � Current State (Alpha)
 
-As of the current version, Ki-PIDA implements a functional end-to-end pipeline for DC IR drop analysis.
+As of the current version, KiBSim implements a functional end-to-end pipeline for DC IR drop analysis.
 
 ### Capabilities:
 - **Comprehensive Extraction:** Extracts tracks, pads, and filled zones (respecting thermal reliefs and voids) from KiCad 9.0+ boards.
@@ -186,8 +197,8 @@ This repository is a fork of the original Ki-PIDA plugin by Kevin Bralten (`kbra
 ### Platform and packaging
 - **Targets KiCad 10, ready for KiCad 11.** KiCad 11 no longer bundles Python, wxPython or the SWIG API, so the plugin brings every dependency through `requirements.txt` and relies on nothing shipped with KiCad. It runs on Python 3.11 (KiCad 10's bundled interpreter) up to 3.14.
 - **New dependencies:** `PySide6-Essentials` (Qt 6 UI), `pyqtgraph` (plots) and `PyOpenGL` (3D view). wxPython is no longer used.
-- **Own plugin identity:** `com.github.raquenaengineering.kipida-pyside6`, shown as *Ki-PIDA (PySide6)*. It can be installed next to the original plugin without the two sharing a Python environment.
-- **Exact version in the window title**, e.g. `Ki-PIDA (PySide6 edition) v0.5.1+g6fc1a1e`: release number plus git commit when running from a checkout. The same version is written to the log.
+- **Own plugin identity:** `com.github.raquenaengineering.kibsim`, shown as *KiBSim* (until the rename: `…kipida-pyside6`, *Ki-PIDA (PySide6)*). It can be installed next to the original plugin without the two sharing a Python environment.
+- **Exact version in the window title**, e.g. `KiBSim v0.5.1+g6fc1a1e`: release number plus git commit when running from a checkout, followed by the board it works on. The same version is written to the log.
 - **New toolbar icon** in 24 px and 48 px (HiDPI): a Z-shaped trace between two pads, coloured like a heat map. It is generated by `tools/make_icon.py`.
 
 ### Project structure
@@ -248,7 +259,7 @@ Effect on the same test board, whole simulation at 0.1 mm mesh:
 
 ## 🖼️ New user interface
 
-Toolbar icon: ![Ki-PIDA icon](resources/kipida-48.png)
+Toolbar icon: ![KiBSim icon](resources/kipida-48.png)
 
 **Power tree and configuration:** rails on the left; sources, loads and regulators of the selected rail on the right; global settings at the bottom.
 

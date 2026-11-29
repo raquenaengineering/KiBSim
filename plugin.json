@@ -1,8 +1,8 @@
 {
     "$schema": "https://go.kicad.org/api/schemas/v1",
-    "identifier": "com.github.raquenaengineering.kipida-pyside6",
-    "name": "Ki-PIDA (PySide6)",
-    "description": "Power Integrity & Delivery Analyzer for KiCad",
+    "identifier": "com.github.raquenaengineering.kibsim",
+    "name": "KiBSim",
+    "description": "KiCad Board Simulator: DC voltage drop (IR drop) with return paths, power trees and regulators",
     "version": "0.5.1",
     "kicad_version": "10.0",
     "status": "stable",
@@ -12,9 +12,9 @@
     },
     "actions": [
         {
-            "identifier": "kipida_sim",
-            "name": "Ki-PIDA Simulation (PySide6)",
-            "description": "Run Power Integrity Analysis",
+            "identifier": "kibsim_sim",
+            "name": "KiBSim Simulation",
+            "description": "Simulate the board: voltage drop on power rails and their return paths",
             "show-button": true,
             "scopes": ["pcb"],
             "entrypoint": "ipc_entry.py",

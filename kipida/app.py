@@ -17,7 +17,7 @@ def main():
     log_file = os.path.join(tempfile.gettempdir(), 'kipida_entry.log')
     logging.basicConfig(filename=log_file, level=logging.DEBUG, filemode='w')
     logger = logging.getLogger("KiPIDA")
-    logger.info(f"Ki-PIDA {get_full_version()} Entry Point Started")
+    logger.info(f"KiBSim {get_full_version()} Entry Point Started")
     
     # 1. Connect to KiCad
     # Use our robust connection logic (same as in extractor.py)
@@ -52,10 +52,10 @@ def main():
         if board is not None:
             break
         answer = QMessageBox.warning(
-            None, "Ki-PIDA: no board",
-            "Ki-PIDA could not reach a board in KiCad.\n\n"
+            None, "KiBSim: no board",
+            "KiBSim could not reach a board in KiCad.\n\n"
             "Start KiCad, open your board in the PCB Editor, then press Retry.\n"
-            "With several KiCad windows open, only the first one started can serve Ki-PIDA.\n\n"
+            "With several KiCad windows open, only the first one started can serve KiBSim.\n\n"
             f"Details: {error}",
             QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
             QMessageBox.StandardButton.Retry)
@@ -128,7 +128,7 @@ def _connect(socket_path, early_log):
             early_log("Board has no document attribute")
         
         if board:
-            early_log("Ki-PIDA connected successfully.")
+            early_log("KiBSim connected successfully.")
         else:
             error = "KiCad returned no board"
             early_log("ERROR: client.get_board() returned None.")
@@ -142,7 +142,7 @@ def _connect(socket_path, early_log):
 
 def _run_app(app, board, project, initial_logs, early_log, logger):
     # 2. Initialize the Qt application
-    app.setApplicationName("Ki-PIDA")
+    app.setApplicationName("KiBSim")
     app.setApplicationVersion(get_full_version())
     resources = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources")
     icon = QIcon()
@@ -160,7 +160,7 @@ def _run_app(app, board, project, initial_logs, early_log, logger):
         early_log(f"CRITICAL: Failed to create MainWindow: {e}")
         import traceback
         early_log(traceback.format_exc())
-        QMessageBox.critical(None, "Startup Error", f"Failed to start Ki-PIDA: {e}\n\nCheck logs for details.")
+        QMessageBox.critical(None, "Startup Error", f"Failed to start KiBSim: {e}\n\nCheck logs for details.")
         return
 
     # Pass initial logs to UI

@@ -1,4 +1,4 @@
-"""Which board Ki-PIDA works on: window title, and the simulation process's board check."""
+"""Which board KiBSim works on: window title, and the simulation process's board check."""
 import os
 import unittest
 from types import SimpleNamespace

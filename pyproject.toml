@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kipida"
 dynamic = ["version"]  # single source: kipida/__init__.py (__version__)
-description = "Ki-PIDA: KiCad Power Integrity & Delivery Analyzer (DC IR-drop plugin)"
+description = "KiBSim: KiCad Board Simulator (DC IR drop with return paths; formerly Ki-PIDA)"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 # Target: KiCad 10. On Windows/macOS KiCad runs IPC plugins with its bundled

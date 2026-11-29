@@ -1,4 +1,4 @@
-"""Generate the Ki-PIDA toolbar icon: Z-shaped trace, round pads, heat-map colouring.
+"""Generate the KiBSim toolbar icon: Z-shaped trace, round pads, heat-map colouring.
 
 Geometry is defined on a 24x24 grid and rendered natively at each size, so the
 small icon stays crisp. Writes resources/kipida-24.png and kipida-48.png

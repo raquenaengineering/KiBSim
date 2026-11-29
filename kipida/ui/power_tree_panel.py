@@ -13,6 +13,8 @@ from kipida.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSour
 from kipida.core.return_path import default_return_net, fill_return_pins, ground_nets
 
 NO_RETURN = "(none)"
+CONFIG_SUFFIX = ".kibsim.json"       # <project>.kibsim.json next to the .kicad_pro
+OLD_CONFIG_SUFFIX = ".kipida.json"   # written by Ki-PIDA before the rename: still read
 from kipida.kicad.discovery import NetDiscoverer
 from kipida.ui.auto_loads_dialog import AutoLoadsDialog
 from kipida.ui.component_selector import ComponentSelectorDialog, pad_name
@@ -161,8 +163,8 @@ class PowerTreePanel(QWidget):
 
     def auto_scan(self):
         """Load the project config if present, otherwise scan the board."""
-        config_path = self._get_config_path()
-        if config_path and config_path.exists():
+        config_path = self._existing_config_path()
+        if config_path:
             try:
                 self.rails = load_config(str(config_path))
                 self.log(f"Loaded configuration from {config_path.name} ({len(self.rails)} rails)")
@@ -340,10 +342,10 @@ class PowerTreePanel(QWidget):
             return
         all_comps, available = self._available_components()
         if not all_comps:
-            QMessageBox.information(self, "Ki-PIDA", "No components found on this net.")
+            QMessageBox.information(self, "KiBSim", "No components found on this net.")
             return
         if not available:
-            QMessageBox.information(self, "Ki-PIDA", "All components on this net have been assigned.")
+            QMessageBox.information(self, "KiBSim", "All components on this net have been assigned.")
             return
 
         dlg = self._selector("Select Component", available)
@@ -435,7 +437,7 @@ class PowerTreePanel(QWidget):
             incoming = self._incoming_regulators()
             idx = sel - n_src - n_load - n_reg
             if idx >= len(incoming):
-                QMessageBox.warning(self, "Ki-PIDA", "Could not locate regulator.")
+                QMessageBox.warning(self, "KiBSim", "Could not locate regulator.")
                 return
             src_rail, reg = incoming[idx]
             self._edit_regulator(reg, src_rail)
@@ -444,7 +446,7 @@ class PowerTreePanel(QWidget):
         comp_obj = self.active_rail.sources[idx]
         all_comps, available = self._available_components(skip_source=idx)
         if not all_comps:
-            QMessageBox.information(self, "Ki-PIDA", "No components found on this net.")
+            QMessageBox.information(self, "KiBSim", "No components found on this net.")
             return
         dlg = self._selector("Edit Source", available)
         dlg.set_mode("SOURCE")
@@ -461,7 +463,7 @@ class PowerTreePanel(QWidget):
         comp_obj = self.active_rail.loads[idx]
         all_comps, available = self._available_components(skip_load=idx)
         if not all_comps:
-            QMessageBox.information(self, "Ki-PIDA", "No components found on this net.")
+            QMessageBox.information(self, "KiBSim", "No components found on this net.")
             return
         dlg = self._selector("Edit Load", available)
         dlg.set_mode("LOAD")
@@ -537,7 +539,7 @@ class PowerTreePanel(QWidget):
                 if target is not self.active_rail:
                     self.log(f"Regulator added to {target.net_name}")
             else:
-                QMessageBox.critical(self, "Ki-PIDA", "Error locating input rail.")
+                QMessageBox.critical(self, "KiBSim", "Error locating input rail.")
         dlg.deleteLater()
 
     def on_del_component(self):
@@ -557,11 +559,11 @@ class PowerTreePanel(QWidget):
 
     # -- config persistence -------------------------------------------------
 
-    def _get_config_path(self):
-        """<project dir>/<project name>.kipida.json, or None if unknown."""
+    def _get_config_path(self, suffix=CONFIG_SUFFIX):
+        """<project dir>/<project name>.kibsim.json (where configs are saved), or None if unknown."""
         try:
             if self.project and hasattr(self.project, 'path') and hasattr(self.project, 'name'):
-                return Path(self.project.path) / f"{self.project.name}.kipida.json"
+                return Path(self.project.path) / f"{self.project.name}{suffix}"
 
             # Fallback: derive from the board file name
             if hasattr(self.board, 'filename'):
@@ -574,10 +576,22 @@ class PowerTreePanel(QWidget):
             if not project_file:
                 return None
             project_path = Path(project_file)
-            return project_path.parent / f"{project_path.stem}.kipida.json"
+            return project_path.parent / f"{project_path.stem}{suffix}"
         except Exception as e:
             self.log(f"Error getting config path: {e}")
             return None
+
+    def _existing_config_path(self):
+        """The config to read: <project>.kibsim.json, else an older <project>.kipida.json
+        (saved by Ki-PIDA before the rename; the next save writes .kibsim.json). None if neither."""
+        new = self._get_config_path()
+        if new and new.exists():
+            return new
+        old = self._get_config_path(OLD_CONFIG_SUFFIX)
+        if old and old.exists():
+            self.log(f"Reading the Ki-PIDA configuration {old.name}; saving will write {new.name}")
+            return old
+        return None
 
     def on_save_config(self):
         config_path = self._get_config_path()
@@ -593,12 +607,13 @@ class PowerTreePanel(QWidget):
             QMessageBox.critical(self, "Error", f"Failed to save configuration:\n{e}")
 
     def on_load_config(self):
-        config_path = self._get_config_path()
-        if not config_path:
+        expected = self._get_config_path()
+        if not expected:
             QMessageBox.critical(self, "Error", "Unable to determine project path. Cannot load config.")
             return
-        if not config_path.exists():
-            QMessageBox.critical(self, "Error", f"Config file not found:\n{config_path}")
+        config_path = self._existing_config_path()
+        if config_path is None:
+            QMessageBox.critical(self, "Error", f"Config file not found:\n{expected}")
             return
         try:
             self.rails = load_config(str(config_path))

@@ -223,6 +223,24 @@ def _two_rail_result():
     return result
 
 
+class TestConfigFileName(unittest.TestCase):
+    def test_kibsim_config_preferred_old_kipida_config_still_read(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from kipida.ui.power_tree_panel import PowerTreePanel
+        with tempfile.TemporaryDirectory() as d:
+            panel = PowerTreePanel(board=None, project=SimpleNamespace(path=d, name="myboard"),
+                                   log_callback=lambda m: None)
+            new, old = Path(d) / "myboard.kibsim.json", Path(d) / "myboard.kipida.json"
+            self.assertEqual(panel._get_config_path(), new)            # saves go here
+            self.assertIsNone(panel._existing_config_path())
+            old.write_text("{}")
+            self.assertEqual(panel._existing_config_path(), old)       # older Ki-PIDA config
+            new.write_text("{}")
+            self.assertEqual(panel._existing_config_path(), new)       # the new one wins
+
+
 class TestLogColours(unittest.TestCase):
     def test_levels_from_wording(self):
         from kipida.ui.main_window import log_level
@@ -508,7 +526,7 @@ class TestMainWindow(unittest.TestCase):
         from kipida.ui.main_window import MainWindow
         win = MainWindow(board_adapter=None, project=None)
         try:
-            self.assertIn("PySide6", win.windowTitle())
+            self.assertTrue(win.windowTitle().startswith("KiBSim v"), win.windowTitle())
             rail = PowerRail("+5V", 5.0)
             rail.add_load(UnifiedLoad(ComponentRef("U2"), 1.5, ["1"]))
             panel = win.power_tree

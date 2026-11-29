@@ -24,7 +24,7 @@ from kipida.version import get_full_version, get_window_title
 
 
 def window_title(identity):
-    """'Ki-PIDA ... - Power Integrity Analyzer — kipida_test_4l (C:\\...\\kipida_test_4l)'."""
+    """'KiBSim v... - Board Simulator — kipida_test_4l (C:\\...\\kipida_test_4l)'."""
     title = get_window_title()
     if not identity:
         return f"{title} — no board connected"
@@ -218,7 +218,7 @@ class MainWindow(QMainWindow):
         sys.stdout = _StreamToLog(self.log)
         sys.stderr = _StreamToLog(self.log)
 
-        self.log(f"Ki-PIDA {get_full_version()} UI Initialized.")
+        self.log(f"KiBSim {get_full_version()} UI Initialized.")
         if not self.board:
             self.log("ERROR: No board object connected. Plugin will not function properly.")
         else:
@@ -463,7 +463,7 @@ class MainWindow(QMainWindow):
     def on_run(self):
         rails = self.power_tree.rails
         if not rails:
-            QMessageBox.information(self, "Ki-PIDA", "No power rails defined.")
+            QMessageBox.information(self, "KiBSim", "No power rails defined.")
             return
 
         self.tabs.setCurrentIndex(self.TAB_LOG)
@@ -608,7 +608,7 @@ class MainWindow(QMainWindow):
         if self.is_simulating():
             answer = QMessageBox.question(
                 self, "Simulation running",
-                "A simulation is still running.\n\nStop it and close Ki-PIDA?",
+                "A simulation is still running.\n\nStop it and close KiBSim?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:

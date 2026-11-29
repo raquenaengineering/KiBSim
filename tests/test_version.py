@@ -19,10 +19,15 @@ class TestVersion(unittest.TestCase):
         full = v.get_full_version()
         self.assertTrue(full == __version__ or re.fullmatch(re.escape(__version__) + r"\+g[0-9a-f]{7}", full), full)
 
-    def test_window_title_mentions_edition_and_version(self):
+    def test_window_title_mentions_name_and_version(self):
         title = v.get_window_title()
-        self.assertIn("PySide6", title)
+        self.assertTrue(title.startswith("KiBSim v"), title)
         self.assertIn(f"v{v.get_full_version()}", title)
+
+    def test_plugin_json_uses_the_kibsim_name(self):
+        manifest = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "KiBSim")
+        self.assertEqual(manifest["identifier"], "com.github.raquenaengineering.kibsim")
 
     def test_no_git_falls_back_to_release_version(self):
         self.assertIsNone(v._read_git_commit(REPO_ROOT / "does-not-exist"))
