@@ -200,6 +200,8 @@ cython_debug/
 #   and can be added to the global gitignore or merged into this file. However, if you prefer, 
 #   you could uncomment the following to ignore the entire vscode folder
 # .vscode/
+# Workspace files are personal: they list the other projects open next to this one
+*.code-workspace
 
 # Ruff stuff:
 .ruff_cache/
