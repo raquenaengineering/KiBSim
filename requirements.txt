@@ -9,7 +9,8 @@ scipy
 shapely>=2.0
 # Only used by an optional debug plot of the extracted geometry
 matplotlib
-kicad-python>=0.7.0
+# >= 0.9.2: the version KiBSim is validated with on the test board
+kicad-python>=0.9.2
 pypardiso
 PySide6-Essentials~=6.12.0
 # Result plots: interactive 2D maps, and the 3D view (OpenGL)
