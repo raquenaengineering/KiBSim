@@ -9,7 +9,7 @@ import kipy.board
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from kibsim.ui.main_window import MainWindow
+from kibsim.ui.start_window import StartWindow
 from kibsim.version import get_full_version
 
 def main():
@@ -153,19 +153,18 @@ def _run_app(app, board, project, initial_logs, early_log, logger):
     if not icon.isNull():
         app.setWindowIcon(icon)
 
-    # 3. Create and show the main window
+    # 3. Start window: choose the simulation (it opens that simulation's window)
     try:
-        window = MainWindow(board_adapter=board, project=project)
+        window = StartWindow(board=board, project=project)
     except Exception as e:
-        early_log(f"CRITICAL: Failed to create MainWindow: {e}")
+        early_log(f"CRITICAL: Failed to create the start window: {e}")
         import traceback
         early_log(traceback.format_exc())
         QMessageBox.critical(None, "Startup Error", f"Failed to start KiBSim: {e}\n\nCheck logs for details.")
         return
 
-    # Pass initial logs to UI
-    for msg in initial_logs:
-        window.log(f"[INIT] {msg}")
+    # The startup messages go to the log of the first simulation window opened
+    window.initial_logs = list(initial_logs)
 
     window.show()
     try:

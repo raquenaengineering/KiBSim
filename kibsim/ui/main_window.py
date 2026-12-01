@@ -23,9 +23,9 @@ from kibsim.kicad.board_identity import BoardMismatchError, board_identity
 from kibsim.version import get_full_version, get_window_title
 
 
-def window_title(identity):
-    """'KiBSim v... - Board Simulator — kipida_test_4l (C:\\...\\kipida_test_4l)'."""
-    title = get_window_title()
+def window_title(identity, subtitle=None):
+    """'KiBSim v... - DC Drop — kipida_test_4l (C:\\...\\kipida_test_4l)' (default subtitle: Board Simulator)."""
+    title = get_window_title(subtitle) if subtitle else get_window_title()
     if not identity:
         return f"{title} — no board connected"
     name = os.path.splitext(os.path.basename(identity))[0]
@@ -183,7 +183,9 @@ class SimulationWorker(QThread):
 
 
 class MainWindow(QMainWindow):
+    """The DC Drop simulation window (opened from the start window, see ui.start_window)."""
     TAB_CONFIG, TAB_RESULTS, TAB_LOG = 0, 1, 2
+    closed = Signal()   # emitted once the window has really closed
 
     # Thread-safe logging: any thread emits, the GUI thread appends
     _log_signal = Signal(str)
@@ -197,7 +199,7 @@ class MainWindow(QMainWindow):
         self.project = project
         # The board this window works on: shown in the title, checked by every simulation run
         self.board_identity = board_identity(board_adapter)
-        self.setWindowTitle(window_title(self.board_identity))
+        self.setWindowTitle(window_title(self.board_identity, "DC Drop"))
         self.system_result = None
         self._worker = None
         self.simulation_target = None  # None = simulation.process.run_simulation (tests may replace)
@@ -619,3 +621,4 @@ class MainWindow(QMainWindow):
             worker.wait(10000)   # the relay thread exits as soon as the process is gone
         sys.stdout, sys.stderr = self._orig_stdout, self._orig_stderr
         super().closeEvent(event)
+        self.closed.emit()       # e.g. the start window shows itself again
