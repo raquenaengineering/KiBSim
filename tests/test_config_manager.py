@@ -211,8 +211,23 @@ class TestConfigManager(unittest.TestCase):
             save_config(self.rails, path, {"dc": {"scale_range_pct": 2.5, "scale_auto": False}})
             self.assertEqual(len(load_config(path)), 3)                  # the rails are unaffected
             self.assertEqual(load_sections(path), {"dc": {"scale_range_pct": 2.5, "scale_auto": False}})
-            save_config(self.rails, path)                                  # no sections: none written
-            self.assertEqual(load_sections(path), {})
+            save_config(self.rails, path)                                  # no sections: the file's are kept
+            self.assertEqual(load_sections(path), {"dc": {"scale_range_pct": 2.5, "scale_auto": False}})
+
+    def test_sections_of_other_simulations_are_kept(self):
+        """Saving the DC power tree must not drop the impedance settings, and vice versa."""
+        from kibsim.core.config_manager import load_sections, save_sections
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cfg.json")
+            save_sections(path, {"impedance": {"tolerance_pct": 10.0}})     # new file: no rails yet
+            self.assertEqual(load_config(path), [])
+            save_config(self.rails, path, {"dc": {"scale_auto": True}})
+            self.assertEqual(load_sections(path), {"impedance": {"tolerance_pct": 10.0},
+                                                   "dc": {"scale_auto": True}})
+            save_sections(path, {"impedance": {"tolerance_pct": 5.0}})
+            self.assertEqual(len(load_config(path)), 3)                   # rails untouched
+            self.assertEqual(load_sections(path)["impedance"], {"tolerance_pct": 5.0})
+            self.assertEqual(load_sections(path)["dc"], {"scale_auto": True})
 
     def test_old_config_without_return_fields(self):
         """Configs written before the return path load with it switched off."""

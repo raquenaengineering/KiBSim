@@ -22,6 +22,7 @@ KiBSim democratizes high-end PI analysis by:
 - **Multi-Rail Analysis:** Simulate complex power trees with nested regulators (Buck, LDO) and enforce correct dependency solving.
 - **Return Paths:** Each rail can return on its ground net (e.g. `GND`), simulated with the return currents of every rail on it. Each load's voltage is measured against its own ground pins, and regulators are referenced to their own GND pin.
 - **Project Persistence:** Automatically saves your power tree configuration (sources, loads, regulators) in the project directory, so you don't lose your setup.
+- **Trace Impedance Check:** The routed tracks of chosen nets against their target impedance, with reference planes, slots, coplanar ground and differential pairs found on the board and a 2D field solver on the real stackup.
 - **Visual Feedback:** Interactive heatmaps for voltage and current density, with dedicated tabs for each power rail in the system.
 
 ## 📦 Installation
@@ -122,6 +123,27 @@ Once "Simulation Success" appears, the UI will jump to the **Results** tab.
 > [!TIP]
 > Use the **Enable Debug Log** checkbox if you encounter issues during meshing or solving to see more detail in the Log tab.
 
+## 📏 Trace Impedance
+
+Checks the impedance of the tracks **as routed** against a target, for the nets you choose. Open it from the start window (**Trace Impedance**).
+
+1. **Nets & Targets:** every net with tracks is listed. Differential pairs are recognised by their names: KiCad's `…P`/`…N` and `…+`/`…-`, plus `…H`/`…L` for CAN (`CANH`/`CANL`). Both nets must exist; **Select pairs** checks them all. Each net can have its own target (pairs: Zdiff, kept the same for both nets); empty uses the default target (single-ended 50 Ω, differential 100 Ω). The **Tolerance** sets what counts as on target.
+2. **Run Check** reads the board again (tracks, zone fills, stackup) and walks each track in 0.1 mm steps, looking at what surrounds it:
+   - **Reference planes:** the nearest layer above and below whose zone fills of *other* nets cover the track, with a margin of half the track width plus the distance to that layer. A split or slot in the plane under the track, or a plane that ends too close to it, shows up as **no reference**.
+   - **Coplanar ground:** zone fills of other nets beside the track on its own layer, when closer than 3× the height above the plane (further away they change Z0 by less than 1 %).
+   - **Pair partner:** the other net of the pair beside the track, up to 10× the height (pairs couple further than ground does).
+
+   Lengths with the same surroundings form a **section**; each distinct cross-section is solved once.
+3. **Results:** one row per section: layer, structure (microstrip, stripline, embedded/asymmetric, coplanar, differential), width, gaps, length, Z, deviation from target, effective εr and delay. Pairs compare Zdiff: coupled sections from the pair's odd mode, uncoupled parts (e.g. fan-outs) as 2 × Z0. The map shows the checked tracks coloured by status (green on target, blue low, red high, magenta no reference) over the other tracks of the board; selecting rows highlights their sections. Changing the tolerance recolours without re-running.
+
+**How it is solved:** a 2D quasi-static field solver (finite volumes on a graded grid) solves the cross-section with and without the dielectrics, giving Z0 = 1/(c·√(C·C0)), εr eff = C/C0 and, for pairs, the even and odd modes. It is checked against exact results (stripline, coupled stripline: within 0.6–0.8 %) and Hammerstad–Jensen microstrip (within 1.2 %). It takes the real stackup into account: each dielectric layer with its own εr, copper thickness, and solder mask (conformal, over the board and the tracks).
+
+**The stackup** comes from Board Setup. KiCad 10's API does not return the dielectric constants, so they are read from the saved `.kicad_pcb` file: save the board after changing the stackup. The stackup used is shown under the net list.
+
+**Limits:** quasi-static (no losses, frequency dependence or copper roughness); rectangular track cross-section (no etch trapezoid); planes and coplanar ground count only as zone fills (tracks and pads of other nets are other signals); a pair's two tracks are taken as equally wide (their mean) with the same ground beside both.
+
+Settings (selected nets, targets, tolerance) are saved in the `"impedance"` section of `<project>.kibsim.json`, next to the DC power tree.
+
 ## 🛠️ Technical Overview (For Developers)
 
 KiBSim is built on a modular architecture designed for performance and maintainability. (The Python package is still called `kibsim`; it will be renamed separately.)
@@ -139,6 +161,7 @@ kibsim/
   core/                Domain models and config persistence (pure Python)
   kicad/               Board access via kipy: net discovery, geometry extraction
   simulation/          Mesh generation, sparse DC solver, multi-rail power-tree solve
+  impedance/           2D field solver, cross-sections from the stackup, board impedance check
   visualization/       Result preparation for display (mesh -> per-layer grids)
   ui/                  PySide6 (Qt) main window, panels and dialogs
 tests/                 pytest suite

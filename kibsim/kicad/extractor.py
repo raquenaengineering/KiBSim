@@ -215,7 +215,43 @@ class GeometryExtractor:
             substrates = []
             
             last_copper = None
-            
+            # The full physical stack, top to bottom, for the impedance solver: every
+            # dielectric sub-layer with its own eps_r, and the solder masks.
+            # (KiCad 10 reports every layer as not 'enabled': that flag is not used.)
+            stack = []
+            eps_missing = False
+            for layer in stackup.layers:
+                t_mm = layer.thickness / 1e6
+                kind = str(layer.type)
+                if layer.type == 1 or 'COPPER' in kind:
+                    stack.append({'type': 'copper', 'layer': layer.layer, 'name': layer.user_name,
+                                  'thickness_mm': t_mm if t_mm > 0 else 0.035})
+                elif layer.type == 2 or 'DIELECTRIC' in kind:
+                    subs = list(layer.dielectric.layers) if layer.dielectric is not None else []
+                    eps_missing |= not subs or any(s.epsilon_r <= 0 for s in subs)
+                    for sub in subs or [None]:
+                        st = sub.thickness / 1e6 if sub is not None else t_mm
+                        stack.append({'type': 'dielectric', 'thickness_mm': st,
+                                      'epsilon_r': (sub.epsilon_r if sub is not None and sub.epsilon_r > 0 else 4.4),
+                                      'material': sub.material_name if sub is not None else 'FR4'})
+                elif layer.type == 4 or 'SOLDERMASK' in kind:
+                    sm = layer.soldermask
+                    eps_missing |= sm is None or sm.epsilon_r <= 0
+                    eps = sm.epsilon_r if sm is not None and sm.epsilon_r > 0 else 3.3
+                    stack.append({'type': 'mask', 'thickness_mm': t_mm, 'epsilon_r': eps})
+            stack_source = "KiCad API"
+            if eps_missing:
+                # The API left out the dielectric properties: take them from the saved board file
+                from kibsim.kicad.board_identity import board_identity
+                from kibsim.kicad.stackup_file import merge_with_api, read_stackup
+                path = board_identity(self.board)
+                file_stack = read_stackup(path) if path and path.lower().endswith('.kicad_pcb') else None
+                merged = merge_with_api(stack, file_stack) if file_stack else None
+                if merged:
+                    stack, stack_source = merged, "board file (saved state)"
+                else:
+                    stack_source = "KiCad API, default εr (4.4 dielectric, 3.3 mask)"
+
             # Helper to find dielectric constant
             def get_epsilon_r(dielectric_layer):
                 # Check for sub-layers (KiCad 9 structure)
@@ -283,9 +319,11 @@ class GeometryExtractor:
                 'copper': copper_data,
                 'layer_order': layer_order,
                 'substrate': substrates,
-                'resistivity': rho_copper
+                'resistivity': rho_copper,
+                'stack': stack,
+                'stack_source': stack_source,
             }
-            
+
             if self.debug:
                 self.logger.debug("Extracted Stackup Details:")
                 for lid in layer_order:
@@ -337,9 +375,17 @@ class GeometryExtractor:
             'copper': copper_data,
             'layer_order': layer_order,
             'substrate': substrates,
-            'resistivity': rho_copper
+            'resistivity': rho_copper,
+            'stack': [
+                {'type': 'mask', 'thickness_mm': 0.01, 'epsilon_r': 3.3},
+                {'type': 'copper', 'layer': f_cu_id, 'name': 'F.Cu', 'thickness_mm': 0.035},
+                {'type': 'dielectric', 'thickness_mm': 1.51, 'epsilon_r': 4.4, 'material': 'FR4'},
+                {'type': 'copper', 'layer': b_cu_id, 'name': 'B.Cu', 'thickness_mm': 0.035},
+                {'type': 'mask', 'thickness_mm': 0.01, 'epsilon_r': 3.3},
+            ],
+            'stack_source': "default 2-layer stackup (KiCad's could not be read)",
         }
-        
+
         self._stackup_cache = result
         return result
 

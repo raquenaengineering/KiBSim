@@ -37,6 +37,11 @@ def _dc_window(board, project):
     return MainWindow(board_adapter=board, project=project)
 
 
+def _impedance_window(board, project):
+    from kibsim.ui.impedance_window import ImpedanceWindow
+    return ImpedanceWindow(board_adapter=board, project=project)
+
+
 # In the order agreed for development (2026-11-29); EMI/EMC and reliability are out of scope.
 SIMULATIONS = [
     Simulation("dc", "DC Drop (Power Integrity)",
@@ -46,8 +51,9 @@ SIMULATIONS = [
                "Heating of the copper from its current (I²R) and the temperature rise; later, copper "
                "resistance rising with temperature."),
     Simulation("trace_impedance", "Trace Impedance (Signal Integrity)",
-               "Characteristic impedance of traces from the stackup and their cross-section: microstrip, "
-               "stripline, differential pairs."),
+               "Impedance of the routed tracks of selected nets against their targets: reference planes, "
+               "slots, coplanar ground and differential pairs found on the board, solved from the stackup.",
+               _impedance_window),
     Simulation("pdn", "AC Power Integrity (PDN)",
                "Impedance of the power distribution network against frequency; decoupling capacitors."),
 ]

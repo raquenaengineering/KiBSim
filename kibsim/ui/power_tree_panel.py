@@ -177,7 +177,10 @@ class PowerTreePanel(QWidget):
                 self.log(f"Failed to load config: {e}. Running auto-scan instead.")
                 self.rails = self.discoverer.discover_power_nets()
                 self.log(f"Scan complete. Discovered {len(self.rails)} power rail candidates.")
-        else:
+        if config_path and not self.rails:
+            # e.g. a file written by another simulation (Trace Impedance) before any power tree
+            self.log("The configuration has no power rails: scanning the board.")
+        if not config_path or not self.rails:
             self.rails = self.discoverer.discover_power_nets()
             self.log(f"Scan complete. Discovered {len(self.rails)} power rail candidates.")
             for rail in self.rails:

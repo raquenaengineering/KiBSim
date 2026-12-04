@@ -25,11 +25,12 @@ class TestStartWindow(unittest.TestCase):
             w.close()
         self.win.close()
 
-    def test_simulations_in_the_agreed_order_only_dc_available(self):
+    def test_simulations_in_the_agreed_order_dc_and_impedance_available(self):
         from kibsim.ui.start_window import SIMULATIONS
         self.assertEqual([s.key for s in SIMULATIONS], ["dc", "thermal", "trace_impedance", "pdn"])
         self.assertTrue(self.win.buttons["dc"].isEnabled())
-        for key in ("thermal", "trace_impedance", "pdn"):
+        self.assertTrue(self.win.buttons["trace_impedance"].isEnabled())
+        for key in ("thermal", "pdn"):
             self.assertFalse(self.win.buttons[key].isEnabled(), key)
             self.assertEqual(self.win.buttons[key].text(), "Planned")
 
@@ -56,6 +57,16 @@ class TestStartWindow(unittest.TestCase):
         app.processEvents()
         self.assertTrue(self.win.isVisible())
         self.assertEqual(self.win.open_windows, {})
+
+    def test_open_impedance_then_back(self):
+        from kibsim.ui.impedance_window import ImpedanceWindow
+        win = self.win.open_simulation("trace_impedance")
+        self.assertIsInstance(win, ImpedanceWindow)
+        self.assertIn("Trace Impedance", win.windowTitle())
+        self.assertFalse(self.win.isVisible())
+        win.close()
+        app.processEvents()
+        self.assertTrue(self.win.isVisible())
 
     def test_planned_simulation_does_not_open(self):
         self.assertIsNone(self.win.open_simulation("thermal"))

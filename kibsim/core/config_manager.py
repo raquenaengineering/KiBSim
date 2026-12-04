@@ -20,10 +20,34 @@ def save_config(rails: List[PowerRail], filepath: str, sections: Optional[dict] 
         "version": CONFIG_VERSION,
         "rails": [_rail_to_dict(rail) for rail in rails]
     }
+    # Keep the sections of the other simulations already in the file
+    config.update(_existing_sections(filepath))
     for name, values in (sections or {}).items():
         if name not in ("version", "rails"):
             config[name] = values
 
+    with open(filepath, 'w') as f:
+        json.dump(config, f, indent=2)
+
+
+def _existing_sections(filepath) -> dict:
+    try:
+        return load_sections(filepath)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_sections(filepath: str, sections: dict):
+    """Write simulation settings sections into the config file, leaving the rails and the
+    other sections as they are (a new file gets an empty rail list)."""
+    try:
+        with open(filepath, 'r') as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        config = {"version": CONFIG_VERSION, "rails": []}
+    for name, values in sections.items():
+        if name not in ("version", "rails"):
+            config[name] = values
     with open(filepath, 'w') as f:
         json.dump(config, f, indent=2)
 
