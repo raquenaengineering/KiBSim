@@ -204,6 +204,16 @@ class TestConfigManager(unittest.TestCase):
         self.assertEqual(r.loads[0].return_pad_names, ["GND", "EP"])
         self.assertEqual((r.child_regulators[0].gnd_ref_des, r.child_regulators[0].gnd_pad_names), ("U3", ["GND"]))
 
+    def test_simulation_sections_round_trip(self):
+        from kibsim.core.config_manager import load_sections
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cfg.json")
+            save_config(self.rails, path, {"dc": {"scale_range_pct": 2.5, "scale_auto": False}})
+            self.assertEqual(len(load_config(path)), 3)                  # the rails are unaffected
+            self.assertEqual(load_sections(path), {"dc": {"scale_range_pct": 2.5, "scale_auto": False}})
+            save_config(self.rails, path)                                  # no sections: none written
+            self.assertEqual(load_sections(path), {})
+
     def test_old_config_without_return_fields(self):
         """Configs written before the return path load with it switched off."""
         old = {"version": "1.0", "rails": [{

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from kibsim.core.auto_loads import ComponentOnRail, classify, is_ground
-from kibsim.core.config_manager import load_config, save_config
+from kibsim.core.config_manager import load_config, load_sections, save_config
 from kibsim.core.models import ComponentRef, PowerRail, UnifiedLoad, UnifiedSource, VoltageRegulator
 from kibsim.core.return_path import default_return_net, fill_return_pins, ground_nets
 
@@ -61,6 +61,10 @@ class PowerTreePanel(QWidget):
         self.active_rail = None
         self.default_ic_current = 0.010  # A, for auto-added IC loads (remembered between uses)
         self._nets = None                # all net names on the board (read once)
+        # Settings of the simulation window saved in the same config file (set by the window):
+        # get_settings() -> {"dc": {...}}, apply_settings(sections) restores them
+        self.get_settings = None
+        self.apply_settings = None
         self._pads_cache = {}            # net -> {ref: [pad names on that net]}
 
         self._init_ui()
@@ -168,6 +172,7 @@ class PowerTreePanel(QWidget):
             try:
                 self.rails = load_config(str(config_path))
                 self.log(f"Loaded configuration from {config_path.name} ({len(self.rails)} rails)")
+                self._apply_sections(config_path)
             except Exception as e:
                 self.log(f"Failed to load config: {e}. Running auto-scan instead.")
                 self.rails = self.discoverer.discover_power_nets()
@@ -593,13 +598,19 @@ class PowerTreePanel(QWidget):
             return old
         return None
 
+    def _apply_sections(self, config_path):
+        """Hand the simulation settings in the config file (e.g. "dc") to the window."""
+        if self.apply_settings:
+            self.apply_settings(load_sections(str(config_path)))
+
     def on_save_config(self):
         config_path = self._get_config_path()
         if not config_path:
             QMessageBox.critical(self, "Error", "Unable to determine project path. Cannot save config.")
             return
         try:
-            save_config(self.rails, str(config_path))
+            sections = self.get_settings() if self.get_settings else None
+            save_config(self.rails, str(config_path), sections)
             self.log(f"Configuration saved to {config_path.name}")
             QMessageBox.information(self, "Success", f"Configuration saved successfully to:\n{config_path}")
         except Exception as e:
@@ -618,6 +629,7 @@ class PowerTreePanel(QWidget):
         try:
             self.rails = load_config(str(config_path))
             self.log(f"Loaded configuration from {config_path.name} ({len(self.rails)} rails)")
+            self._apply_sections(config_path)
             self._populate_rail_list(0)
             QMessageBox.information(self, "Success", f"Configuration loaded successfully:\n{len(self.rails)} rails")
         except Exception as e:

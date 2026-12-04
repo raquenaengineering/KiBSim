@@ -116,7 +116,8 @@ Once "Simulation Success" appears, the UI will jump to the **Results** tab.
   | `C` | Fit the board to the canvas (2D and 3D) |
   | `F` | Toggle full screen; `Esc` also leaves full screen |
 - **Board outline:** The Edge.Cuts outline is drawn on every view as a position reference, and the 2D maps open framed on the whole board.
-- **Max Drop %:** Sets the colour scale range below each rail's maximum voltage. Changing it updates all plots instantly, without re-running.
+- **Colours:** blue = least drop, then green, yellow, red = most drop. On a supply rail red is the lowest voltage; on a return net (e.g. GND) red is the highest ground rise.
+- **Scale range (%):** The colour scale spans this percentage below each rail's maximum voltage; anything lower shows as red. **Auto** spans each rail's simulated minimum to maximum instead. Return nets always use their full range. On these full ranges, a difference below the readout's resolution (0.1 mV) counts as no drop and is shown blue; a rail with no drop at all is always blue. Changing either updates all plots instantly, without re-running. Both are saved with the configuration (*Save Config*), in a `"dc"` section of `<project>.kibsim.json`.
 
 > [!TIP]
 > Use the **Enable Debug Log** checkbox if you encounter issues during meshing or solving to see more detail in the Log tab.
@@ -216,7 +217,7 @@ This repository is a fork of the original Ki-PIDA plugin by Kevin Bralten (`kbra
   - a 3D view with all copper layers stacked, which you can rotate and zoom, with its own colour bar
   - the board outline (Edge.Cuts) drawn on every view
   - the voltage under the mouse pointer shown next to the cursor, in 2D and 3D
-  - **Max Drop %** re-colours all plots instantly, without re-running
+  - **Scale range (%)** / **Auto** re-colour all plots instantly, without re-running (formerly *Max Drop %*)
   - layer tabs in board stackup order
 - **Keyboard shortcuts** on the Results tab: `1`–`9` rail, `←`/`→` view, `C` fit to canvas, `F` full screen. Rail tabs are numbered to match.
 
@@ -275,7 +276,7 @@ Toolbar icon: ![KiBSim icon](resources/kibsim-48.png)
 
 Results from the 4-layer test board, 0.1 mm mesh, 3.6 A load on the 24 V input rail. The status bar shows the run time (about one minute here, almost all of it for the ground net's one million mesh nodes).
 
-**2D layer map, 24 V rail on F.Cu.** The voltage falls from the input towards the load. Max Drop % is set to its minimum (0.1 %) because this drop is only about 9 mV. The label next to the cursor shows the voltage at that point.
+**2D layer map, 24 V rail on F.Cu.** The voltage falls from the input towards the load. The colour scale (then called *Max Drop %*, now *Scale range*) is set to 0.1 % because this drop is only about 9 mV. (Screenshot taken with the earlier viridis colours.) The label next to the cursor shows the voltage at that point.
 
 ![2D voltage map of the 24 V rail](docs/images/result-2d-layer.png)
 

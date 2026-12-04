@@ -9,7 +9,10 @@ from kibsim.visualization.layer_grid import LayerGrid, mesh_to_layer_grids
 
 pg.setConfigOptions(imageAxisOrder="col-major", antialias=False)
 
-COLORMAP_NAME = "viridis"
+# Drop colours: blue = least drop, then green, yellow, red = most drop (smooth transitions).
+# On a supply rail the most drop is the LOWEST voltage; on a return net (e.g. GND) the
+# "drop" is its rise, so there the HIGHEST voltage is red.
+DROP_COLORS = [(25, 70, 230), (0, 180, 60), (250, 220, 0), (220, 20, 20)]   # least -> most drop
 
 # Tab bars in the Results tab: the selected tab gets a strong colour so it is
 # obvious which rail (red) and which view (blue) is shown.
@@ -30,11 +33,21 @@ VIEW_TAB_COLOR = "#1565c0"  # blue: active view (3D / layer)
 def highlight_active_tab(tab_widget, color):
     """Give the selected tab of a QTabWidget a solid background colour."""
     tab_widget.tabBar().setStyleSheet(_TAB_STYLE.format(color=color))
-OUTLINE_COLOR = (230, 230, 230)  # board outline: light grey, readable over viridis and black
+OUTLINE_COLOR = (230, 230, 230)  # board outline: light grey, readable over the map and black
 
 
-def _colormap():
-    return pg.colormap.get(COLORMAP_NAME)
+def drop_colormap(return_net=False):
+    """Colour map from the lowest to the highest voltage of the scale.
+
+    Supply rail: lowest voltage = most drop = red ... highest = blue.
+    Return net: lowest (its 0 V reference) = blue ... highest rise = red.
+    """
+    colors = DROP_COLORS if return_net else DROP_COLORS[::-1]
+    pos = np.linspace(0.0, 1.0, len(colors))
+    return pg.ColorMap(pos, [c + (255,) for c in colors])
+
+
+_colormap = drop_colormap   # default: a supply rail
 
 
 def outline_xy(outline):
@@ -68,8 +81,28 @@ def _bounds(grids, outline):
     return b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()
 
 
+FLAT_RANGE_V = 1e-9   # a rail whose voltages span less than this has no drop to show
+# Auto (and return nets, always on their full range) would spread blue -> red over any
+# difference, even a few uV of rounding or a negligible current. Below the readout's
+# resolution (4 decimals = 0.1 mV) a net counts as having no drop: shown blue.
+AUTO_MIN_SPAN_V = 1e-4
+
+
+def flat_levels(v, return_net=False):
+    """Scale for a net with no drop at all (all at voltage v): it must show blue.
+
+    The scale is put just on the 'least drop' side of v, so v is beyond the blue
+    end and clipped to it: below v on a supply rail (blue = highest), above v on a
+    return net (blue = lowest). The margin is far larger than the rounding of the
+    32-bit values the maps are drawn from (~1e-7 relative), which could otherwise
+    put v past the RED end of a zero-width scale.
+    """
+    d = max(1e-6, abs(v) * 1e-5)
+    return (v + d, v + 2 * d) if return_net else (v - 2 * d, v - d)
+
+
 def drop_levels(v_max: float, drop_pct: float, v_min: float = None):
-    """Colour scale: from (1 - drop%) of the rail's max voltage up to the max.
+    """Colour scale: from (1 - scale range %) of the rail's max voltage up to the max.
 
     A percentage of ~0 V means nothing, so for ground-like rails (max ~ 0 V)
     the scale spans the rail's actual voltage range instead (needs v_min).
@@ -78,17 +111,40 @@ def drop_levels(v_max: float, drop_pct: float, v_min: float = None):
         lo, hi = v_min, v_max
     else:
         lo, hi = v_max * (1.0 - drop_pct / 100.0), v_max
-    if hi - lo < 1e-9:  # zero drop range would break the colour bar
-        lo = hi - 1e-6
+    if hi - lo < FLAT_RANGE_V:  # no range (0 %, or a flat 0 V rail): all blue
+        return flat_levels(v_max)
     return lo, hi
+
+
+def scale_levels(rail_result, scale_pct, auto=False):
+    """Colour range (lo, hi) of one rail's plots.
+
+    auto: the simulated minimum to maximum. Otherwise a supply rail spans
+    scale_pct % below its maximum; a return net (e.g. GND, from 0 V at its
+    reference up to the ground rise) always uses its full range. On those full
+    ranges, a span below AUTO_MIN_SPAN_V (0.1 mV) counts as no drop: blue.
+    """
+    r = rail_result
+    is_return = getattr(r, "role", "supply") == "return"
+    full = auto or is_return
+    span = r.v_max - r.v_min
+    if span < FLAT_RANGE_V or (full and span < AUTO_MIN_SPAN_V):
+        # No (visible) drop: blue everywhere. The scale goes beyond the whole span, on the
+        # least-drop side: below the lowest voltage of a supply rail, above the highest of a
+        # return net.
+        return flat_levels(r.v_max, return_net=True) if is_return else flat_levels(r.v_min)
+    if full:
+        return r.v_min, r.v_max
+    return drop_levels(r.v_max, scale_pct, r.v_min)
 
 
 class LayerPlot(QWidget):
     """2D voltage map of one copper layer, with hover readout and colour bar."""
 
-    def __init__(self, grid: LayerGrid, layer_name: str, levels, outline=None, parent=None):
+    def __init__(self, grid: LayerGrid, layer_name: str, levels, outline=None, parent=None, cmap=None):
         super().__init__(parent)
         self.grid = grid
+        cmap = cmap or _colormap()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -107,10 +163,10 @@ class LayerPlot(QWidget):
 
         self.image = pg.ImageItem(grid.values)
         self.image.setRect(QRectF(*grid.rect))
-        self.image.setColorMap(_colormap())
+        self.image.setColorMap(cmap)
         pi.addItem(self.image)
 
-        self.color_bar = pg.ColorBarItem(values=levels, colorMap=_colormap(), label="Voltage (V)",
+        self.color_bar = pg.ColorBarItem(values=levels, colorMap=cmap, label="Voltage (V)",
                                          interactive=True)
         self.color_bar.setImageItem(self.image, insert_in=pi)
 
@@ -169,11 +225,12 @@ class LayerPlot(QWidget):
         return super().eventFilter(obj, event)
 
 
-def grid_to_rgba(grid: LayerGrid, levels) -> np.ndarray:
+def grid_to_rgba(grid: LayerGrid, levels, cmap=None) -> np.ndarray:
     """(nx, ny, 4) uint8 colour image of a layer; cells without copper are transparent."""
     lo, hi = levels
     norm = np.clip((grid.values - lo) / (hi - lo), 0.0, 1.0)
-    rgba = _colormap().map(np.nan_to_num(norm, nan=0.0).ravel(), mode="byte").reshape(grid.values.shape + (4,))
+    cmap = cmap or _colormap()
+    rgba = cmap.map(np.nan_to_num(norm, nan=0.0).ravel(), mode="byte").reshape(grid.values.shape + (4,))
     rgba[..., 3] = np.where(np.isnan(grid.values), 0, 255)
     return np.ascontiguousarray(rgba, dtype=np.uint8)
 
@@ -185,10 +242,11 @@ class Rail3DView(QWidget):
     solid at any zoom and far lighter than drawing every node as a point.
     """
 
-    def __init__(self, grids, layer_order, levels, outline=None, layer_names=None, parent=None):
+    def __init__(self, grids, layer_order, levels, outline=None, layer_names=None, parent=None, cmap=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.cmap = cmap or _colormap()
         self.planes = {}  # layer_id -> (GLImageItem, LayerGrid)
         self.outline_items = []
         self.color_bar = None
@@ -218,7 +276,7 @@ class Rail3DView(QWidget):
         # Interactive like the 2D maps: dragging its handles re-colours the planes.
         legend = pg.GraphicsLayoutWidget()
         legend.setFixedWidth(110)
-        self.color_bar = pg.ColorBarItem(values=levels, colorMap=_colormap(), label="Voltage (V)",
+        self.color_bar = pg.ColorBarItem(values=levels, colorMap=self.cmap, label="Voltage (V)",
                                          interactive=True)
         legend.addItem(self.color_bar)
         self.color_bar.sigLevelsChanged.connect(lambda bar: self._recolor(bar.levels()))
@@ -238,7 +296,7 @@ class Rail3DView(QWidget):
                       'glBlendFunc': (GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)}
         for lid in reversed(order):
             g = grids[lid]
-            item = gl.GLImageItem(grid_to_rgba(g, levels), glOptions=gl_options)
+            item = gl.GLImageItem(grid_to_rgba(g, levels, self.cmap), glOptions=gl_options)
             # Texture pixel (i, j) -> mm; y flipped so the view matches KiCad's top view
             gx, gy, _gw, _gh = g.rect
             item.scale(g.step, -g.step, 1)
@@ -351,7 +409,7 @@ class Rail3DView(QWidget):
 
     def _recolor(self, levels):
         for item, g in self.planes.values():
-            item.setData(grid_to_rgba(g, levels))
+            item.setData(grid_to_rgba(g, levels, self.cmap))
 
     def set_levels(self, lo, hi):
         if self.color_bar is None:
@@ -364,7 +422,7 @@ class Rail3DView(QWidget):
 class RailResultsWidget(QTabWidget):
     """Tabs for one rail: '3D View' plus one map per copper layer."""
 
-    def __init__(self, rail_result, stackup, drop_pct, board_outline=None, parent=None):
+    def __init__(self, rail_result, stackup, scale_pct, board_outline=None, parent=None, auto=False):
         super().__init__(parent)
         highlight_active_tab(self, VIEW_TAB_COLOR)
         self.rail_result = rail_result
@@ -372,30 +430,26 @@ class RailResultsWidget(QTabWidget):
         layer_order = list((stackup or {}).get("layer_order", []))
 
         grids = mesh_to_layer_grids(rail_result.mesh, rail_result.results)
-        levels = self._levels(drop_pct)
+        levels = scale_levels(rail_result, scale_pct, auto)
+        # Red = most drop: the lowest voltage on a supply rail, the highest rise on a return net
+        self.cmap = drop_colormap(return_net=getattr(rail_result, "role", "supply") == "return")
 
         layer_names = {lid: copper.get(lid, {}).get("name", str(lid)) for lid in grids}
-        self.view_3d = Rail3DView(grids, layer_order, levels, outline=board_outline, layer_names=layer_names)
+        self.view_3d = Rail3DView(grids, layer_order, levels, outline=board_outline, layer_names=layer_names,
+                                  cmap=self.cmap)
         self.addTab(self.view_3d, "3D View")
 
         self.layer_plots = []
         ordered = [lid for lid in layer_order if lid in grids] + sorted(set(grids) - set(layer_order))
         for lid in ordered:
             name = copper.get(lid, {}).get("name", str(lid))
-            plot = LayerPlot(grids[lid], name, levels, outline=board_outline)
+            plot = LayerPlot(grids[lid], name, levels, outline=board_outline, cmap=self.cmap)
             self.layer_plots.append(plot)
             self.addTab(plot, name)
 
-    def _levels(self, drop_pct):
-        """Colour range. A return net (e.g. GND) runs from 0 V at its reference up to the
-        ground rise: always its full range (a % of the maximum would hide most of it)."""
-        r = self.rail_result
-        if getattr(r, "role", "supply") == "return":
-            return drop_levels(0.0, drop_pct, r.v_min) if r.v_max - r.v_min < 1e-9 else (r.v_min, r.v_max)
-        return drop_levels(r.v_max, drop_pct, r.v_min)
-
-    def set_drop_pct(self, drop_pct):
-        lo, hi = self._levels(drop_pct)
+    def set_scale(self, scale_pct, auto=False):
+        """Re-colour all views (Scale range % or Auto); no re-run needed."""
+        lo, hi = scale_levels(self.rail_result, scale_pct, auto)
         self.view_3d.set_levels(lo, hi)
         for plot in self.layer_plots:
             plot.set_levels(lo, hi)

@@ -117,15 +117,15 @@ class TestResultsView(unittest.TestCase):
         from kibsim.ui.results_view import RailResultsWidget
         # KiCad 9+ ids: F.Cu=0, B.Cu=2 -> stackup order must win over id order
         stackup = {'copper': {0: {'name': 'F.Cu'}, 2: {'name': 'B.Cu'}}, 'layer_order': [0, 2]}
-        view = RailResultsWidget(self._rail_result(), stackup, drop_pct=5.0)
+        view = RailResultsWidget(self._rail_result(), stackup, scale_pct=5.0)
         self.assertEqual([view.tabText(i) for i in range(view.count())], ["3D View", "F.Cu", "B.Cu"])
 
-    def test_drop_pct_updates_levels_and_hover(self):
+    def test_scale_range_updates_levels_and_hover(self):
         from kibsim.ui.results_view import RailResultsWidget, drop_levels
-        view = RailResultsWidget(self._rail_result(), {'copper': {}, 'layer_order': []}, drop_pct=5.0)
+        view = RailResultsWidget(self._rail_result(), {'copper': {}, 'layer_order': []}, scale_pct=5.0)
         plot = view.layer_plots[0]
         self.assertEqual(tuple(round(v, 6) for v in plot.color_bar.levels()), tuple(round(v, 6) for v in drop_levels(3.3, 5.0)))
-        view.set_drop_pct(10.0)
+        view.set_scale(10.0)
         lo, hi = plot.color_bar.levels()
         self.assertAlmostEqual(lo, 3.3 * 0.9, places=6)
         self.assertAlmostEqual(hi, 3.3, places=6)
@@ -150,7 +150,7 @@ class TestResultsView(unittest.TestCase):
         from kibsim.ui.results_view import RailResultsWidget
         outline = [np.array([(-5, -5), (20, -5), (20, 10), (-5, 10), (-5, -5)], float)]
         stackup = {'copper': {0: {'name': 'F.Cu'}, 2: {'name': 'B.Cu'}}, 'layer_order': [0, 2]}
-        view = RailResultsWidget(self._rail_result(), stackup, drop_pct=5.0, board_outline=outline)
+        view = RailResultsWidget(self._rail_result(), stackup, scale_pct=5.0, board_outline=outline)
         for plot in view.layer_plots:
             self.assertIsNotNone(plot.outline_item)
             x, y = plot.outline_item.getData()
@@ -165,14 +165,14 @@ class TestResultsView(unittest.TestCase):
     def test_3d_view_has_linked_color_legend(self):
         import numpy as np
         from kibsim.ui.results_view import RailResultsWidget
-        view = RailResultsWidget(self._rail_result(), {}, drop_pct=5.0)
+        view = RailResultsWidget(self._rail_result(), {}, scale_pct=5.0)
         v3d = view.view_3d
         if not v3d.planes:
             self.skipTest("3D view needs PyOpenGL")
         self.assertIsNotNone(v3d.color_bar)
 
-        # Max Drop % moves the 3D legend like the 2D ones
-        view.set_drop_pct(10.0)
+        # Scale range % moves the 3D legend like the 2D ones
+        view.set_scale(10.0)
         lo, hi = v3d.color_bar.levels()
         self.assertAlmostEqual(lo, 3.3 * 0.9, places=6)
 
@@ -185,14 +185,14 @@ class TestResultsView(unittest.TestCase):
 
     def test_no_outline_is_fine(self):
         from kibsim.ui.results_view import RailResultsWidget
-        view = RailResultsWidget(self._rail_result(), {}, drop_pct=5.0, board_outline=[])
+        view = RailResultsWidget(self._rail_result(), {}, scale_pct=5.0, board_outline=[])
         self.assertIsNone(view.layer_plots[0].outline_item)
 
     def test_ground_rail_uses_its_actual_range(self):
         from kibsim.ui.results_view import drop_levels
         # GND: max 0 V, min -1.1 mV. "5 % of 0 V" is no range at all; use the data range.
         self.assertEqual(drop_levels(0.0, 5.0, v_min=-0.0011), (-0.0011, 0.0))
-        # Normal rails keep the Max Drop % behaviour
+        # Normal rails keep the Scale range % behaviour
         lo, hi = drop_levels(24.0, 0.1, v_min=23.99)
         self.assertAlmostEqual(lo, 23.976, places=9)
         self.assertEqual(hi, 24.0)
@@ -201,6 +201,122 @@ class TestResultsView(unittest.TestCase):
         from kibsim.ui.results_view import drop_levels
         lo, hi = drop_levels(3.3, 0.0)
         self.assertLess(lo, hi)
+
+    def test_drop_colours_blue_least_to_red_most(self):
+        from kibsim.ui.results_view import DROP_COLORS, drop_colormap
+        def ends(cmap):
+            rgba = cmap.map([0.0, 1.0], mode="byte")
+            return tuple(rgba[0][:3]), tuple(rgba[1][:3])
+        blue, green, yellow, red = DROP_COLORS
+        # Supply rail: the lowest voltage is the most drop -> red; the highest -> blue
+        self.assertEqual(ends(drop_colormap()), (red, blue))
+        # Return net: 0 V reference -> blue; the highest rise -> red
+        self.assertEqual(ends(drop_colormap(return_net=True)), (blue, red))
+        mid = drop_colormap().map([1 / 3, 2 / 3], mode="byte")
+        self.assertEqual((tuple(mid[0][:3]), tuple(mid[1][:3])), (yellow, green))
+
+    def _flat_rail(self, volts, role="supply"):
+        """A rail with no drop at all: every node at `volts`."""
+        from kibsim.simulation.mesh import Mesh
+        from kibsim.simulation.system import RailResult
+        m = Mesh()
+        m.grid_origin, m.grid_step = (0.0, 0.0), 1.0
+        res = {}
+        for nid, (xi, yi) in enumerate((i, j) for i in range(4) for j in range(3)):
+            m.nodes.append(nid)
+            m.node_map[(xi, yi, 0)] = nid
+            m.node_coords[nid] = (float(xi), float(yi), 0)
+            res[nid] = volts
+        return RailResult("R", m, res, volts, volts, role=role)
+
+    def test_rail_without_drop_is_blue(self):
+        """Regression: a flat rail came out red (32-bit rounding past a 1 uV wide scale)."""
+        import numpy as np
+        from kibsim.ui.results_view import (DROP_COLORS, RailResultsWidget, drop_colormap, flat_levels,
+                                             grid_to_rgba, scale_levels)
+        from kibsim.visualization.layer_grid import mesh_to_layer_grids
+        blue = np.array(DROP_COLORS[0], dtype=np.uint8)
+        # 32.1 V came out fully red with the old 1 uV scale, 1.3 V off-blue
+        cases = [(v, "supply", auto) for v in (0.0, 1.3, 3.3, 5.0, 24.1, 32.1) for auto in (False, True)]
+        cases += [(v, "return", auto) for v in (0.0, 0.0123) for auto in (False, True)]
+        for volts, role, auto in cases:
+            r = self._flat_rail(volts, role)
+            levels = scale_levels(r, 5.0, auto)
+            g = mesh_to_layer_grids(r.mesh, r.results)[0]
+            rgba = grid_to_rgba(g, levels, drop_colormap(return_net=role == "return"))
+            copper = ~np.isnan(g.values)
+            self.assertTrue(np.all(rgba[copper][:, :3] == blue), (volts, role, auto, levels))
+            # The 2D map uses the same scale
+            view = RailResultsWidget(r, {}, scale_pct=5.0, auto=auto)
+            got = tuple(round(v, 9) for v in view.layer_plots[0].color_bar.levels())
+            want = tuple(round(v, 9) for v in flat_levels(volts, return_net=role == "return"))
+            self.assertEqual(got, want, (volts, role, auto))
+
+    def _ramp_rail(self, v_top, span, role="supply"):
+        """Voltages from v_top down to v_top - span (supply), or 0 up to span (return net)."""
+        r = self._flat_rail(v_top, role)
+        n = len(r.mesh.nodes)
+        for nid in r.mesh.nodes:
+            f = nid / (n - 1)
+            r.results[nid] = span * f if role == "return" else v_top - span * f
+        r.v_min, r.v_max = min(r.results.values()), max(r.results.values())
+        return r
+
+    def test_auto_below_display_resolution_is_blue(self):
+        """Regression: Auto spread blue..red over a few uV (rails reading 5.0000 V came out red)."""
+        import numpy as np
+        from kibsim.ui.results_view import AUTO_MIN_SPAN_V, DROP_COLORS, drop_colormap, grid_to_rgba, scale_levels
+        from kibsim.visualization.layer_grid import mesh_to_layer_grids
+        blue = np.array(DROP_COLORS[0], np.uint8)
+        for role, v in (("supply", 5.0), ("supply", 32.1), ("return", 0.0)):
+            for span in (3e-6, 5e-5, 0.9 * AUTO_MIN_SPAN_V):
+                r = self._ramp_rail(v, span, role)
+                g = mesh_to_layer_grids(r.mesh, r.results)[0]
+                rgba = grid_to_rgba(g, scale_levels(r, 5.0, auto=True), drop_colormap(return_net=role == "return"))
+                self.assertTrue(np.all(rgba[~np.isnan(g.values)][:, :3] == blue), (role, v, span))
+            # From the display resolution up, Auto uses the full colour range again
+            r = self._ramp_rail(v, 2 * AUTO_MIN_SPAN_V, role)
+            self.assertEqual(scale_levels(r, 5.0, auto=True), (r.v_min, r.v_max))
+
+    def test_flat_rail_blue_at_any_voltage(self):
+        """Sweep 0.5-60 V and -60..-0.5 V in 0.1 V steps, values rounded to 32 bit like the maps."""
+        import numpy as np
+        from kibsim.ui.results_view import DROP_COLORS, drop_colormap, flat_levels
+        for return_net in (False, True):
+            cmap = drop_colormap(return_net=return_net)
+            for v in np.round(np.concatenate([np.arange(0.5, 60, 0.1), -np.arange(0.5, 60, 0.1)]), 1):
+                lo, hi = flat_levels(float(v), return_net=return_net)
+                x = float(np.float32(v))
+                n = min(max((x - lo) / (hi - lo), 0.0), 1.0)
+                rgb = tuple(int(c) for c in cmap.map([n], mode="byte")[0][:3])
+                self.assertEqual(rgb, DROP_COLORS[0], (float(v), return_net))
+
+    def test_zero_percent_scale_is_blue(self):
+        import numpy as np
+        from kibsim.ui.results_view import DROP_COLORS, drop_levels, grid_to_rgba
+        from kibsim.visualization.layer_grid import mesh_to_layer_grids
+        r = self._flat_rail(3.3)
+        g = mesh_to_layer_grids(r.mesh, r.results)[0]
+        rgba = grid_to_rgba(g, drop_levels(3.3, 0.0))
+        self.assertTrue(np.all(rgba[~np.isnan(g.values)][:, :3] == np.array(DROP_COLORS[0], np.uint8)))
+
+    def test_auto_scale_uses_the_simulated_range(self):
+        from kibsim.ui.results_view import RailResultsWidget, scale_levels
+        r = self._rail_result()                                     # 3.27 .. 3.30 V
+        self.assertEqual(scale_levels(r, 5.0, auto=True), (r.v_min, r.v_max))
+        view = RailResultsWidget(r, {}, scale_pct=5.0, auto=True)
+        lo, hi = view.layer_plots[0].color_bar.levels()
+        self.assertAlmostEqual(lo, r.v_min, places=9)
+        self.assertAlmostEqual(hi, r.v_max, places=9)
+        view.set_scale(5.0, auto=False)                             # back to 5 % below the max
+        lo, _hi = view.layer_plots[0].color_bar.levels()
+        self.assertAlmostEqual(lo, 3.3 * 0.95, places=6)
+
+    def test_return_net_scale_is_its_full_range(self):
+        from kibsim.ui.results_view import scale_levels
+        r = self._rail_result()
+        r.role, r.v_min, r.v_max = "return", 0.0, 0.012
+        self.assertEqual(scale_levels(r, 5.0, auto=False), (0.0, 0.012))
 
 
 def _two_rail_result():
@@ -221,6 +337,48 @@ def _two_rail_result():
         result.rails[name] = RailResult(name, m, res, min(res.values()), max(res.values()))
     result.board_outline = [np.array([(0, 0), (40, 0), (40, 25), (0, 25), (0, 0)], float)]
     return result
+
+
+class TestScaleSettings(unittest.TestCase):
+    def test_scale_settings_saved_and_restored_with_the_config(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from kibsim.core.config_manager import load_sections
+        from kibsim.ui.main_window import MainWindow
+        with tempfile.TemporaryDirectory() as d:
+            project = SimpleNamespace(path=d, name="myboard")
+            win = MainWindow(board_adapter=None, project=project)
+            try:
+                panel = win.power_tree
+                panel.rails = [PowerRail("+5V", 5.0)]
+                win.spin_scale_pct.setValue(12.5)
+                win.chk_scale_auto.setChecked(True)
+                self.assertFalse(win.spin_scale_pct.isEnabled())       # Auto: the % does not apply
+                from unittest import mock
+                with mock.patch("kibsim.ui.power_tree_panel.QMessageBox"):
+                    panel.on_save_config()
+                self.assertEqual(load_sections(str(Path(d) / "myboard.kibsim.json")),
+                                 {"dc": {"scale_range_pct": 12.5, "scale_auto": True}})
+                # Change them, then load the config again: restored
+                win.spin_scale_pct.setValue(5.0)
+                win.chk_scale_auto.setChecked(False)
+                with mock.patch("kibsim.ui.power_tree_panel.QMessageBox"):
+                    panel.on_load_config()
+                self.assertEqual(win.spin_scale_pct.value(), 12.5)
+                self.assertTrue(win.chk_scale_auto.isChecked())
+            finally:
+                win.close()
+
+    def test_old_config_keeps_the_defaults(self):
+        from kibsim.ui.main_window import DEFAULT_SCALE_PCT, MainWindow
+        win = MainWindow(board_adapter=None, project=None)
+        try:
+            win.apply_settings({})                                     # no "dc" section
+            self.assertEqual(win.spin_scale_pct.value(), DEFAULT_SCALE_PCT)
+            self.assertFalse(win.chk_scale_auto.isChecked())
+        finally:
+            win.close()
 
 
 class TestConfigFileName(unittest.TestCase):
@@ -350,7 +508,7 @@ class TestShortcuts(unittest.TestCase):
         self.assertEqual(built(), [True, False])        # only the rail on show
         self.assertEqual(len(self.win.rail_views), 1)
         # A drop-% change before the second rail is opened is used when it is built
-        self.win.spin_drop_pct.setValue(12.0)
+        self.win.spin_scale_pct.setValue(12.0)
         self.press(Qt.Key.Key_2)
         self.assertEqual(built(), [True, True])
         from kibsim.ui.results_view import drop_levels

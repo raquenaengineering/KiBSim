@@ -23,6 +23,9 @@ from kibsim.kicad.board_identity import BoardMismatchError, board_identity
 from kibsim.version import get_full_version, get_window_title
 
 
+DEFAULT_SCALE_PCT = 5.0   # colour scale range below each rail's maximum (%)
+
+
 def window_title(identity, subtitle=None):
     """'KiBSim v... - DC Drop — kipida_test_4l (C:\\...\\kipida_test_4l)' (default subtitle: Board Simulator)."""
     title = get_window_title(subtitle) if subtitle else get_window_title()
@@ -247,6 +250,9 @@ class MainWindow(QMainWindow):
         tab_config = QWidget()
         cv = QVBoxLayout(tab_config)
         self.power_tree = PowerTreePanel(self.board, project=self.project, log_callback=self.log)
+        # The panel saves/loads the config file; these settings travel with it
+        self.power_tree.get_settings = self.dc_settings
+        self.power_tree.apply_settings = self.apply_settings
         cv.addWidget(self.power_tree, 1)
 
         sett = QHBoxLayout()
@@ -259,14 +265,20 @@ class MainWindow(QMainWindow):
         sett.addWidget(self.spin_grid_size)
         sett.addSpacing(20)
 
-        self.spin_drop_pct = QDoubleSpinBox()
-        self.spin_drop_pct.setDecimals(1)
-        self.spin_drop_pct.setRange(0.0, 100.0)
-        self.spin_drop_pct.setValue(5.0)
-        self.spin_drop_pct.setToolTip("Colour scale range below each rail's maximum voltage. Updates the plots live.")
-        self.spin_drop_pct.valueChanged.connect(self._on_drop_pct_changed)
-        sett.addWidget(QLabel("Max Drop %:"))
-        sett.addWidget(self.spin_drop_pct)
+        self.spin_scale_pct = QDoubleSpinBox()
+        self.spin_scale_pct.setDecimals(1)
+        self.spin_scale_pct.setRange(0.0, 100.0)
+        self.spin_scale_pct.setValue(DEFAULT_SCALE_PCT)
+        self.spin_scale_pct.setToolTip("Colour scale: from this % below each rail's maximum voltage (red) up to "
+                                       "the maximum (blue). Lower voltages show red. Updates the plots live.")
+        self.spin_scale_pct.valueChanged.connect(self._on_scale_changed)
+        self.chk_scale_auto = QCheckBox("Auto")
+        self.chk_scale_auto.setToolTip("Colour scale from each rail's simulated minimum (red) to maximum (blue), "
+                                       "whatever the Scale range %.")
+        self.chk_scale_auto.toggled.connect(self._on_scale_changed)
+        sett.addWidget(QLabel("Scale range (%):"))
+        sett.addWidget(self.spin_scale_pct)
+        sett.addWidget(self.chk_scale_auto)
         sett.addSpacing(20)
 
         self.chk_debug = QCheckBox("Enable Debug Log")
@@ -557,12 +569,30 @@ class MainWindow(QMainWindow):
             self.results_tabs.removeTab(0)
             page.deleteLater()
 
-    def _on_drop_pct_changed(self, drop_pct):
-        """Re-colour existing plots live; no re-render or re-run needed.
+    def _on_scale_changed(self, *_args):
+        """Re-colour existing plots live (Scale range % / Auto); no re-render or re-run needed.
 
-        Rails not opened yet pick up the current value when they are built."""
+        Rails not opened yet pick up the current values when they are built."""
+        auto = self.chk_scale_auto.isChecked()
+        self.spin_scale_pct.setEnabled(not auto)
         for view in self.rail_views:
-            view.set_drop_pct(drop_pct)
+            view.set_scale(self.spin_scale_pct.value(), auto)
+
+    # -- settings saved in the project config (section "dc") -------------------
+
+    def dc_settings(self):
+        """This simulation's settings for the config file."""
+        return {"dc": {"scale_range_pct": self.spin_scale_pct.value(),
+                       "scale_auto": self.chk_scale_auto.isChecked()}}
+
+    def apply_settings(self, sections):
+        """Restore settings read from the config file (missing values keep their defaults)."""
+        dc = (sections or {}).get("dc", {})
+        if "scale_range_pct" in dc:
+            self.spin_scale_pct.setValue(float(dc["scale_range_pct"]))
+        if "scale_auto" in dc:
+            self.chk_scale_auto.setChecked(bool(dc["scale_auto"]))
+        self._on_scale_changed()
 
     def _update_results_ui(self):
         result = self.system_result
@@ -591,8 +621,9 @@ class MainWindow(QMainWindow):
         self.log("Building plots of the first rail (the others when their tab is opened)...")
 
         def builder(r):
-            return lambda: RailResultsWidget(r, result.stackup, self.spin_drop_pct.value(),
-                                             board_outline=result.board_outline)
+            return lambda: RailResultsWidget(r, result.stackup, self.spin_scale_pct.value(),
+                                             board_outline=result.board_outline,
+                                             auto=self.chk_scale_auto.isChecked())
 
         # Supply rails first, then return nets (solved first, but looked at last).
         # Adding the first tab makes it current, which builds it (currentChanged).

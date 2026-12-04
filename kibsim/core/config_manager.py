@@ -1,24 +1,29 @@
 import json
-from typing import List
+from typing import List, Optional
 from pathlib import Path
 
 from kibsim.core.models import PowerRail, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
 
 CONFIG_VERSION = "1.0"
 
-def save_config(rails: List[PowerRail], filepath: str):
+def save_config(rails: List[PowerRail], filepath: str, sections: Optional[dict] = None):
     """
     Save power network configuration to JSON file.
-    
+
     Args:
-        rails: List of PowerRail objects to serialize
+        rails: List of PowerRail objects to serialize (shared by all simulations)
         filepath: Path to save JSON file
+        sections: settings of individual simulations, one section each,
+            e.g. {"dc": {"scale_range_pct": 5.0, "scale_auto": False}}
     """
     config = {
         "version": CONFIG_VERSION,
         "rails": [_rail_to_dict(rail) for rail in rails]
     }
-    
+    for name, values in (sections or {}).items():
+        if name not in ("version", "rails"):
+            config[name] = values
+
     with open(filepath, 'w') as f:
         json.dump(config, f, indent=2)
 
@@ -50,6 +55,16 @@ def load_config(filepath: str) -> List[PowerRail]:
     # Deserialize rails
     rails = [_dict_to_rail(rail_dict) for rail_dict in config.get("rails", [])]
     return rails
+
+
+def load_sections(filepath: str) -> dict:
+    """Settings sections of the individual simulations (e.g. "dc"), {} if none.
+
+    Files written before sections existed simply have none: defaults apply.
+    """
+    with open(filepath, 'r') as f:
+        config = json.load(f)
+    return {k: v for k, v in config.items() if k not in ("version", "rails") and isinstance(v, dict)}
 
 def _rail_to_dict(rail: PowerRail) -> dict:
     """Convert PowerRail to dictionary."""
