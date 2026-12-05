@@ -219,3 +219,6 @@ __marimo__/
 
 # Claude Code settings (personal, machine-specific)
 .claude/
+
+# Full development conversation record (local paths, private notes): kept out of the repository
+docs/conversation-log.md

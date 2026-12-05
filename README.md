@@ -18,7 +18,7 @@ KiBSim democratizes high-end PI analysis by:
 - **Native Integration:** Built for KiCad 10 using the IPC API (`kicad-python`).
 - **Power Tree Management:** Auto-discover power rails and manage complex hierarchies including VRM efficiency modeling.
 - **Hybrid 2.5D Solver:** Fast and accurate simulation using an optimized resistive mesh approach.
-- **Multi-Physics Support:** Coupled electro-thermal simulation to account for temperature-dependent copper resistivity.
+- **Electro-thermal Simulation:** Board and junction temperatures from copper I²R and component losses, with convection, radiation (solder mask vs. exposed copper), heatsinks and copper resistance at temperature.
 - **Multi-Rail Analysis:** Simulate complex power trees with nested regulators (Buck, LDO) and enforce correct dependency solving.
 - **Return Paths:** Each rail can return on its ground net (e.g. `GND`), simulated with the return currents of every rail on it. Each load's voltage is measured against its own ground pins, and regulators are referenced to their own GND pin.
 - **Project Persistence:** Automatically saves your power tree configuration (sources, loads, regulators) in the project directory, so you don't lose your setup.
@@ -144,6 +144,34 @@ Checks the impedance of the tracks **as routed** against a target, for the nets 
 
 Settings (selected nets, targets, tolerance) are saved in the `"impedance"` section of `<project>.kibsim.json`, next to the DC power tree.
 
+## 🌡️ Electro-thermal
+
+Board and component temperatures from the copper's I²R losses and the components' power. Open it from the start window (**Electro-thermal**). It uses the **same power tree** as DC Drop (same config file), so sources, loads and regulators are not entered twice.
+
+**Heat sources**
+- **Copper:** the I²R loss of every connection of the DC mesh (tracks, planes, vias), of every simulated rail and return net.
+- **Regulators:** linear (Vin − Vout) × Iout, switching Pout × (1/η − 1), put into the regulator's **input** footprint (its output pins are often given on a capacitor).
+- **Loads:** V × I into their footprint (*Loads dissipate V × I*, on by default; set a load's power to 0, or switch it off, for parts that pass their power on, e.g. connectors).
+- **Your own values** per component, in the **Thermal** tab or as footprint fields (see below).
+
+**The board model** (2.5D finite volumes, one node per grid cell per copper layer, *Thermal grid* 0.5 mm by default):
+- conduction through **all copper of every net** (planes and pours spread the heat even when they carry no current), the dielectric (FR4 ≈ 0.8 W/m·K in-plane, 0.3 through) and the **plated barrels** of vias and through-hole pads;
+- cooling of both faces by **convection** (presets: still air horizontal / vertical, forced air; or your own h) and **radiation**, with the emissivity of the **solder mask** (0.9) where the board is covered and of the **copper finish** where the mask is open (ENIG ≈ 0.05, HASL ≈ 0.12, bare/OSP ≈ 0.1, from Board Setup); the mask's own small thermal resistance is included.
+
+**Components** (JEDEC two-resistor model): the power goes into a junction joined to the board under its pads by **θJB** and to the air by **θJC** plus the case-to-air path (the body's convection and radiation, or a heatsink's **θCS + θSA**). This gives the **junction temperature**. Without θJB the power goes straight into the pads (board temperature right, no junction temperature). Use θJB and θJC from the datasheet's thermal table, **not θJA**: it was measured on a test board, which is already being simulated.
+- Role **heatsink**: a heatsink footprint soldered or screwed to the board; no power, θSA from its pads to the air.
+- Role **fixed**: pads held at a temperature (cold plate, chassis).
+
+**Footprint fields** (read from the board; the Thermal tab overrides them per value): `Thermal_P` (W), `Thermal_RthJB`, `Thermal_RthJC`, `Thermal_RthCS`, `Thermal_RthSA` (K/W), `Thermal_Role` (`component` / `heatsink` / `fixed`), `Thermal_T` (°C, for `fixed`). Units in the text are ignored ("1.2 W", "35 K/W").
+
+**Coupling:** with *Copper resistance follows the temperature*, each DC mesh connection's resistance is raised by 0.393 %/°C at its temperature and the power tree solved again (meshes reused), until the temperatures change by less than 0.1 °C. The drop maps of the rails then show the drops at temperature.
+
+**Results:** a **Temperature** tab (3D view and a map per copper layer, blue = ambient, red = hottest; hover for the temperature), the hottest point, the heat balance (copper + components = heat to the air), and per component its power, board temperature under its pads and junction temperature; then the rails' drop maps as in DC Drop.
+
+**Checked against analytic results:** uniform heating with convection (exact), with radiation (to 0.05 K), a heated copper strip with fixed ends (parabola, within 3 %), the drop through the dielectric (1 %), a via barrel (0.5 %), and the junction/heatsink models. Limits: steady state only; air flow as one coefficient per face; component bodies as a single case-to-air path; the board edges do not cool.
+
+Settings and the component table are saved with the power tree (*Save Config*) in the `"thermal"` section of `<project>.kibsim.json`.
+
 ## 🛠️ Technical Overview (For Developers)
 
 KiBSim is built on a modular architecture designed for performance and maintainability. (The Python package is still called `kibsim`; it will be renamed separately.)
@@ -162,6 +190,7 @@ kibsim/
   kicad/               Board access via kipy: net discovery, geometry extraction
   simulation/          Mesh generation, sparse DC solver, multi-rail power-tree solve
   impedance/           2D field solver, cross-sections from the stackup, board impedance check
+  thermal/             Board thermal model, component models, DC coupling
   visualization/       Result preparation for display (mesh -> per-layer grids)
   ui/                  PySide6 (Qt) main window, panels and dialogs
 tests/                 pytest suite
