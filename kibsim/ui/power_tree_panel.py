@@ -94,6 +94,7 @@ class PowerTreePanel(QWidget):
         lv.addWidget(self.btn_add_rail)
         h_cfg = QHBoxLayout()
         self.btn_save_config = QPushButton("Save Config")
+        self.btn_save_config.setToolTip("Save the power tree and settings to <project>.kibsim.json (Ctrl+S)")
         self.btn_load_config = QPushButton("Load Config")
         h_cfg.addWidget(self.btn_save_config)
         h_cfg.addWidget(self.btn_load_config)
@@ -131,8 +132,12 @@ class PowerTreePanel(QWidget):
         self.btn_auto_loads.setToolTip("Propose loads for every component on this rail that is not yet "
                                        "a source, load or regulator, and review them before adding")
         self.btn_add_reg = QPushButton("+ Regulator")
+        self.btn_add_series = QPushButton("+ Series")
+        self.btn_add_series.setToolTip("Add a part the rail's return current passes through: a low-side MOSFET "
+                                       "switch, a shunt, a fuse (two nets and a resistance)")
         self.btn_del_comp = QPushButton("- Remove")
-        for b in (self.btn_add_src, self.btn_add_load, self.btn_auto_loads, self.btn_add_reg, self.btn_del_comp):
+        for b in (self.btn_add_src, self.btn_add_load, self.btn_auto_loads, self.btn_add_reg, self.btn_add_series,
+                  self.btn_del_comp):
             h_act.addWidget(b)
         h_act.addStretch(1)
         dv.addLayout(h_act)
@@ -152,6 +157,7 @@ class PowerTreePanel(QWidget):
         self.btn_add_load.clicked.connect(lambda: self.on_add_component("LOAD"))
         self.btn_auto_loads.clicked.connect(self.on_auto_add_loads)
         self.btn_add_reg.clicked.connect(self.on_add_regulator)
+        self.btn_add_series.clicked.connect(self.on_add_series)
         self.btn_del_comp.clicked.connect(self.on_del_component)
         self.comp_list.itemActivated.connect(lambda _item, _col: self.on_edit_component())
 
@@ -315,9 +321,12 @@ class PowerTreePanel(QWidget):
         for s in self.active_rail.sources:
             rows.append(("SOURCE", s.component_ref.ref_des, "---", pads(s)))
         for l in self.active_rail.loads:
-            rows.append(("LOAD", l.component_ref.ref_des, f"{l.total_current} A", pads(l)))
+            ret = f" → {l.return_net}" if l.return_net else ""
+            rows.append(("LOAD", l.component_ref.ref_des, f"{l.total_current} A", pads(l) + ret))
         for r in self.active_rail.child_regulators:
             rows.append((f"REG -> {r.output_rail_name}", r.name, "---", r.reg_type))
+        for e in self.active_rail.series_elements:
+            rows.append(("SERIES", e.name, f"{e.resistance_ohm * 1e3:g} mΩ", f"{e.from_net} → {e.to_net}"))
         for src_rail, reg in self._incoming_regulators():
             gnd = f" (GND {reg.gnd_ref_des}: {len(reg.gnd_pad_names)})" if reg.gnd_pad_names else ""
             rows.append((f"REG FROM {src_rail.net_name}", reg.name, "SOURCE", reg.reg_type + gnd))
@@ -365,7 +374,8 @@ class PowerTreePanel(QWidget):
             if mode == "SOURCE":
                 self.active_rail.add_source(UnifiedSource(ref, pads, return_pad_names=ret))
             else:
-                self.active_rail.add_load(UnifiedLoad(ref, val, pads, return_pad_names=ret))
+                self.active_rail.add_load(UnifiedLoad(ref, val, pads, return_pad_names=ret,
+                                                      return_net=dlg.get_return_net()))
             self.refresh_comp_list()
         dlg.deleteLater()
 
@@ -373,7 +383,8 @@ class PowerTreePanel(QWidget):
         """Component selector for the active rail, with return pins if it has a return net."""
         net = self.active_rail.return_net_name
         return ComponentSelectorDialog(self, title, self.active_rail.net_name, available,
-                                       return_net=net, return_pads=self._pads_on(net))
+                                       return_net=net, return_pads=self._pads_on(net),
+                                       component_nets=lambda ref: self._footprint_nets().get(ref, {}))
 
     def _assigned_pads(self, rail):
         """'REF-PAD' strings already used on this rail by sources, loads or regulators."""
@@ -434,6 +445,7 @@ class PowerTreePanel(QWidget):
         n_load = len(self.active_rail.loads)
         n_reg = len(self.active_rail.child_regulators)
 
+        n_ser = len(self.active_rail.series_elements)
         if sel < n_src:
             self._edit_source(sel)
         elif sel < n_src + n_load:
@@ -441,9 +453,11 @@ class PowerTreePanel(QWidget):
         elif sel < n_src + n_load + n_reg:
             reg = self.active_rail.child_regulators[sel - n_src - n_load]
             self._edit_regulator(reg, self.active_rail)
+        elif sel < n_src + n_load + n_reg + n_ser:
+            self._edit_series(sel - n_src - n_load - n_reg)
         else:
             incoming = self._incoming_regulators()
-            idx = sel - n_src - n_load - n_reg
+            idx = sel - n_src - n_load - n_reg - n_ser
             if idx >= len(incoming):
                 QMessageBox.warning(self, "KiBSim", "Could not locate regulator.")
                 return
@@ -476,13 +490,51 @@ class PowerTreePanel(QWidget):
         dlg = self._selector("Edit Load", available)
         dlg.set_mode("LOAD")
         dlg.prepopulate(comp_obj.component_ref.ref_des, comp_obj.total_current, comp_obj.pad_names,
-                        comp_obj.return_pad_names)
+                        comp_obj.return_pad_names, return_net=comp_obj.return_net)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             ref_des, val, pads = dlg.get_selection()
             comp_obj.component_ref.ref_des = ref_des
             comp_obj.pad_names = pads
             comp_obj.total_current = val
             comp_obj.return_pad_names = dlg.get_return_pads()
+            comp_obj.return_net = dlg.get_return_net()
+            self.refresh_comp_list()
+        dlg.deleteLater()
+
+    def _footprint_nets(self):
+        """{ref: {net: [pad names]}} of every footprint (cached; read from the board)."""
+        if getattr(self, "_fp_nets", None) is None:
+            self._fp_nets = {}
+            if self.board is not None:
+                try:
+                    from kibsim.thermal.board import read_footprints
+                    pad_nets, _fields = read_footprints(self.board)
+                    for ref, pads in pad_nets.items():
+                        nets = {}
+                        for num, net in pads:
+                            if net and num:
+                                nets.setdefault(net, []).append(num)
+                        self._fp_nets[ref] = nets
+                except Exception as e:
+                    self.log(f"Could not read the footprints' nets: {e}")
+        return self._fp_nets
+
+    def on_add_series(self):
+        if not self.active_rail:
+            return
+        from kibsim.ui.series_element_dialog import SeriesElementDialog
+        dlg = SeriesElementDialog(self, self._footprint_nets(), self.active_rail)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.active_rail.series_elements.append(dlg.get_element())
+            self.refresh_comp_list()
+        dlg.deleteLater()
+
+    def _edit_series(self, idx):
+        from kibsim.ui.series_element_dialog import SeriesElementDialog
+        e = self.active_rail.series_elements[idx]
+        dlg = SeriesElementDialog(self, self._footprint_nets(), self.active_rail, element=e)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.active_rail.series_elements[idx] = dlg.get_element()
             self.refresh_comp_list()
         dlg.deleteLater()
 
@@ -563,6 +615,8 @@ class PowerTreePanel(QWidget):
             self.active_rail.loads.pop(sel - n_src)
         elif sel < n_src + n_load + n_reg:
             self.active_rail.child_regulators.pop(sel - n_src - n_load)
+        elif sel < n_src + n_load + n_reg + len(self.active_rail.series_elements):
+            self.active_rail.series_elements.pop(sel - n_src - n_load - n_reg)
         self.refresh_comp_list()
 
     # -- config persistence -------------------------------------------------
@@ -606,19 +660,24 @@ class PowerTreePanel(QWidget):
         if self.apply_settings:
             self.apply_settings(load_sections(str(config_path)))
 
-    def on_save_config(self):
+    def on_save_config(self, quiet=False):
+        """Save the power tree and the windows' settings. quiet (Ctrl+S): no success popup.
+        Returns the path saved to, or None."""
         config_path = self._get_config_path()
         if not config_path:
             QMessageBox.critical(self, "Error", "Unable to determine project path. Cannot save config.")
-            return
+            return None
         try:
             sections = self.get_settings() if self.get_settings else None
             save_config(self.rails, str(config_path), sections)
             self.log(f"Configuration saved to {config_path.name}")
-            QMessageBox.information(self, "Success", f"Configuration saved successfully to:\n{config_path}")
+            if not quiet:
+                QMessageBox.information(self, "Success", f"Configuration saved successfully to:\n{config_path}")
+            return config_path
         except Exception as e:
             self.log(f"Failed to save config: {e}")
             QMessageBox.critical(self, "Error", f"Failed to save configuration:\n{e}")
+            return None
 
     def on_load_config(self):
         expected = self._get_config_path()

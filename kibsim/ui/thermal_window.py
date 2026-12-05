@@ -26,7 +26,7 @@ from kibsim.thermal.coupled import run_thermal
 from kibsim.thermal.model import ComponentThermal, ThermalSettings
 from kibsim.ui.main_window import MainWindow, _LazyRailPage, window_title
 from kibsim.ui.results_view import (
-    VIEW_TAB_COLOR, LayerPlot, Rail3DView, drop_colormap, format_celsius, highlight_active_tab,
+    F_CU_LAYER, VIEW_TAB_COLOR, LayerPlot, Rail3DView, drop_colormap, format_celsius, highlight_active_tab,
 )
 from kibsim.visualization.layer_grid import LayerGrid
 
@@ -85,10 +85,12 @@ def add_component_markers(plot_widget, result, layer):
 class TemperatureView(QTabWidget):
     """'3D View' plus one temperature map per copper layer (blue ambient ... red hottest)."""
 
-    def __init__(self, result, parent=None):
+    def __init__(self, result, parent=None, silk_visible=True, mask_visible=True):
         super().__init__(parent)
         highlight_active_tab(self, VIEW_TAB_COLOR)
         x0, y0, step = result.grid
+        overlay = getattr(result, "board_overlay", None)
+        vis = dict(overlay=overlay, silk_visible=silk_visible, mask_visible=mask_visible)
         copper = (result.stackup or {}).get("copper", {})
         stack_layers = [e["layer"] for e in (result.stackup or {}).get("stack", []) if e["type"] == "copper"]
         layer_order = [l for l in (stack_layers or list((result.stackup or {}).get("layer_order", [])))
@@ -100,16 +102,21 @@ class TemperatureView(QTabWidget):
         self.cmap = drop_colormap(return_net=True)        # blue = coolest, red = hottest
         names = {lid: copper.get(lid, {}).get("name", str(lid)) for lid in grids}
         self.view_3d = Rail3DView(grids, layer_order, (lo, hi), outline=result.board_outline, layer_names=names,
-                                  cmap=self.cmap, fmt=format_celsius, quantity=TEMPERATURE)
+                                  cmap=self.cmap, fmt=format_celsius, quantity=TEMPERATURE, **vis)
         self.addTab(self.view_3d, "3D View")
         self.layer_plots = []
         for lid in layer_order:
             plot = LayerPlot(grids[lid], names[lid], (lo, hi), outline=result.board_outline, cmap=self.cmap,
-                             fmt=format_celsius, empty_text="outside the board", quantity=TEMPERATURE)
+                             fmt=format_celsius, empty_text="outside the board", quantity=TEMPERATURE,
+                             show_mask=lid == F_CU_LAYER, **vis)
             self.layer_plots.append(plot)
             self.addTab(plot, names[lid])
             self.markers = getattr(self, "markers", [])
             self.markers.extend(add_component_markers(plot.plot, result, lid))
+
+    def set_overlay_visible(self, silk=True, mask=True):
+        for view in [self.view_3d] + self.layer_plots:
+            view.set_overlay_visible(silk, mask)
 
     def step_view(self, delta):
         target = self.currentIndex() + delta
@@ -482,7 +489,8 @@ class ThermalWindow(MainWindow):
         self.banner.setVisible(bool(banner))
         self.result_text.setPlainText(self.thermal_summary(res))
         self._clear_results_tabs()
-        self.results_tabs.addTab(_LazyRailPage(lambda: TemperatureView(res)), "Temperature")
+        self.results_tabs.addTab(_LazyRailPage(lambda: TemperatureView(
+            res, silk_visible=self.chk_silk.isChecked(), mask_visible=self.chk_mask.isChecked())), "Temperature")
         self.results_tabs.setCurrentIndex(0)
         self._build_rail_tab(0)
         self.tabs.setCurrentIndex(self.TAB_RESULTS)

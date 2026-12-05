@@ -1,3 +1,21 @@
+# ============================== USER ADDED ==============================
+# Project-specific entries. The defaults (GitHub's Python template) follow
+# after the END USER ADDED line.
+
+# Claude Code settings (personal, machine-specific)
+.claude/
+
+# Full development conversation record (local paths, private notes)
+docs/conversation-log.md
+
+# KiCad files generated per user / per session, in any project folder
+*-backups/
+~*.lck
+_autosave-*
+*-bak
+fp-info-cache
+# ============================ END USER ADDED ============================
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -216,9 +234,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-# Claude Code settings (personal, machine-specific)
-.claude/
-
-# Full development conversation record (local paths, private notes): kept out of the repository
-docs/conversation-log.md

@@ -2,7 +2,7 @@ import json
 from typing import List, Optional
 from pathlib import Path
 
-from kibsim.core.models import PowerRail, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
+from kibsim.core.models import PowerRail, SeriesElement, UnifiedSource, UnifiedLoad, VoltageRegulator, ComponentRef
 
 CONFIG_VERSION = "1.0"
 
@@ -16,18 +16,36 @@ def save_config(rails: List[PowerRail], filepath: str, sections: Optional[dict] 
         sections: settings of individual simulations, one section each,
             e.g. {"dc": {"scale_range_pct": 5.0, "scale_auto": False}}
     """
+    config = build_config(rails, filepath, sections)
+    with open(filepath, 'w') as f:
+        json.dump(config, f, indent=2)
+
+
+def build_config(rails: List[PowerRail], filepath: str, sections: Optional[dict] = None) -> dict:
+    """The content save_config would write (the other simulations' sections in the file are kept)."""
     config = {
         "version": CONFIG_VERSION,
         "rails": [_rail_to_dict(rail) for rail in rails]
     }
-    # Keep the sections of the other simulations already in the file
     config.update(_existing_sections(filepath))
     for name, values in (sections or {}).items():
         if name not in ("version", "rails"):
             config[name] = values
+    return config
 
-    with open(filepath, 'w') as f:
-        json.dump(config, f, indent=2)
+
+def read_config_json(filepath) -> Optional[dict]:
+    """The config file's JSON content, None if missing or unreadable."""
+    try:
+        with open(filepath, 'r') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def same_content(a, b) -> bool:
+    """Equal as JSON (tuples vs lists, int vs float as written)."""
+    return json.loads(json.dumps(a)) == json.loads(json.dumps(b))
 
 
 def _existing_sections(filepath) -> dict:
@@ -92,7 +110,7 @@ def load_sections(filepath: str) -> dict:
 
 def _rail_to_dict(rail: PowerRail) -> dict:
     """Convert PowerRail to dictionary."""
-    return {
+    d = {
         "net_name": rail.net_name,
         "nominal_voltage": rail.nominal_voltage,
         "return_net_name": rail.return_net_name,
@@ -100,6 +118,9 @@ def _rail_to_dict(rail: PowerRail) -> dict:
         "loads": [_load_to_dict(load) for load in rail.loads],
         "child_regulators": [_regulator_to_dict(reg) for reg in rail.child_regulators]
     }
+    if rail.series_elements:      # written only when used: older files stay identical
+        d["series_elements"] = [vars(e).copy() for e in rail.series_elements]
+    return d
 
 def _dict_to_rail(data: dict) -> PowerRail:
     """Convert dictionary to PowerRail."""
@@ -120,6 +141,12 @@ def _dict_to_rail(data: dict) -> PowerRail:
     # Deserialize regulators
     for reg_dict in data.get("child_regulators", []):
         rail.child_regulators.append(_dict_to_regulator(reg_dict))
+    for el in data.get("series_elements", []):
+        rail.series_elements.append(SeriesElement(
+            name=el.get("name", el.get("ref_des", "")), ref_des=el["ref_des"],
+            from_net=el["from_net"], from_pads=list(el.get("from_pads", [])),
+            to_net=el["to_net"], to_pads=list(el.get("to_pads", [])),
+            resistance_ohm=float(el.get("resistance_ohm", 0.0)), temp_coeff=float(el.get("temp_coeff", 0.0))))
     
     return rail
 
@@ -147,6 +174,7 @@ def _load_to_dict(load: UnifiedLoad) -> dict:
         "pad_names": load.pad_names,
         "distribution_mode": load.distribution_mode,
         "return_pad_names": load.return_pad_names,
+        **({"return_net": load.return_net} if load.return_net else {}),
     }
 
 def _dict_to_load(data: dict) -> UnifiedLoad:
@@ -157,6 +185,7 @@ def _dict_to_load(data: dict) -> UnifiedLoad:
         pad_names=data.get("pad_names", []),
         distribution_mode=data.get("distribution_mode", "UNIFORM"),
         return_pad_names=data.get("return_pad_names", []),
+        return_net=data.get("return_net", ""),
     )
 
 def _regulator_to_dict(reg: VoltageRegulator) -> dict:

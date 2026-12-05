@@ -67,14 +67,25 @@ def component_from_fields(ref, fields: Dict[str, str]) -> Optional[ComponentTher
 
 
 def outline_polygon(polylines):
-    """Largest face formed by the Edge.Cuts polylines (holes = cut-outs), or None."""
+    """The board formed by the Edge.Cuts polylines, or None: every separate outline (a panel of
+    boards side by side gives a MultiPolygon), with closed outlines inside an outline as cut-outs
+    and outlines inside a cut-out as boards again (even-odd nesting)."""
     lines = [LineString(p) for p in polylines if len(p) >= 2]
     if not lines:
         return None
     faces = list(polygonize(unary_union(lines)))
     if not faces:
         return None
-    return max(faces, key=lambda p: p.area)
+    shells = [Polygon(f.exterior) for f in faces]
+    boards = []
+    for i, f in enumerate(faces):
+        pt = f.representative_point()
+        depth = sum(1 for j, s in enumerate(shells) if j != i and s.contains(pt))
+        if depth % 2 == 0:
+            boards.append(f)
+    if not boards:
+        return max(faces, key=lambda p: p.area)
+    return boards[0] if len(boards) == 1 else unary_union(boards)
 
 
 def _ref_of(gv, fp):

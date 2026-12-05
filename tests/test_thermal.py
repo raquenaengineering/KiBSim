@@ -341,6 +341,36 @@ class TestFields(unittest.TestCase):
         poly = outline_polygon([outer, hole])
         self.assertAlmostEqual(poly.area, 600 - 25)
 
+    def test_outline_polygon_separate_boards(self):
+        """A panel of separate outlines keeps every board (not only the largest); an outline
+        inside a cut-out is a board again."""
+        from kibsim.thermal.board import outline_polygon
+
+        def rect(x0, y0, x1, y1):
+            return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], float)
+        boards = outline_polygon([rect(0, 0, 60, 20), rect(70, 0, 130, 20), rect(0, 30, 60, 50)])
+        self.assertEqual(boards.geom_type, "MultiPolygon")
+        self.assertAlmostEqual(boards.area, 3 * 1200)
+        nested = outline_polygon([rect(0, 0, 30, 30), rect(5, 5, 25, 25), rect(10, 10, 20, 20)])
+        self.assertAlmostEqual(nested.area, 900 - 400 + 100)
+
+    def test_separate_boards_do_not_share_heat(self):
+        """Two boards 10 mm apart: heat on one leaves the other at ambient."""
+        outline = box(0, 0, 40, 30).union(box(50, 0, 90, 30))
+        hot = box(0, 0, 40, 30)
+        board = ThermalBoard(two_layer(), {F: outline, B: outline}, outline)
+        m = ThermalModel(board, ThermalSettings(h_conv_top=10.0, h_conv_bottom=5.0, eps_copper=0.0,
+                                                ambient_c=25.0, grid_mm=0.5))
+        k = m.layer_index[F]
+        jj, ii = np.nonzero(m.node_id[k] >= 0)
+        x, y = m.x0 + ii * m.h, m.y0 + jj * m.h
+        on_hot = np.array([hot.buffer(0.3).contains(Point(a, b)) for a, b in zip(x, y)])
+        w = m.board_frac[jj, ii] * on_hot
+        sol = m.solve((x, y, np.full(ii.size, F), 1.0 * w / w.sum()))
+        t_cold = sol.temperature_at(np.array([70.0]), np.array([15.0]), np.array([F]))[0]
+        self.assertGreater(sol.t_max, 30.0)
+        self.assertAlmostEqual(t_cold, 25.0, delta=1e-6)
+
     def test_copper_finish(self):
         from kibsim.kicad.stackup_file import parse_copper_finish
         self.assertEqual(parse_copper_finish('(stackup (copper_finish "ENIG") (dielectric_constraints no))'), "ENIG")

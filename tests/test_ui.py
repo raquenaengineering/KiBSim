@@ -707,3 +707,133 @@ class TestMainWindow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSaveShortcut(unittest.TestCase):
+    """Ctrl+S saves the config file from the simulation windows (no success popup)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _project(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(path=self.tmp.name, name="b")
+
+    def test_dc_and_thermal_windows(self):
+        from unittest import mock
+        import os
+        from PySide6.QtGui import QKeySequence
+        from kibsim.core.config_manager import load_sections
+        from kibsim.core.models import PowerRail
+        from kibsim.ui.main_window import MainWindow
+        from kibsim.ui.thermal_window import ThermalWindow
+        for cls, section in ((MainWindow, "dc"), (ThermalWindow, "thermal")):
+            win = cls(None, project=self._project())
+            try:
+                self.assertEqual(win.sc_save.key(), QKeySequence(QKeySequence.StandardKey.Save))
+                win.power_tree.rails = [PowerRail("5V", 5.0)]
+                with mock.patch("kibsim.ui.power_tree_panel.QMessageBox") as box:
+                    win.sc_save.activated.emit()
+                    box.information.assert_not_called()          # quiet: no popup
+                path = os.path.join(self.tmp.name, "b.kibsim.json")
+                self.assertIn(section, load_sections(path))
+                self.assertIn("saved", win.statusBar().currentMessage())
+            finally:
+                win.close()
+
+    def test_impedance_window(self):
+        import os
+        from kibsim.core.config_manager import load_sections
+        from kibsim.ui.impedance_window import ImpedanceWindow
+        win = ImpedanceWindow(None, project=self._project())
+        try:
+            win.spin_tol.setValue(7.0)
+            win.sc_save.activated.emit()
+            self.assertEqual(load_sections(os.path.join(self.tmp.name, "b.kibsim.json"))["impedance"]["tolerance_pct"], 7.0)
+            self.assertIn("saved", win.statusBar().currentMessage())
+        finally:
+            win.close()
+
+
+class TestSaveStateIndicator(unittest.TestCase):
+    """Bottom bar: 'Unsaved changes' (red) until the config file matches, then 'Saved' (green)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _project(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(path=self.tmp.name, name="b")
+
+    def test_dc_window(self):
+        from unittest import mock
+        from kibsim.core.models import PowerRail
+        from kibsim.ui.main_window import MainWindow
+        win = MainWindow(None, project=self._project())
+        try:
+            win.power_tree.rails = [PowerRail("5V", 5.0)]
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Unsaved changes")      # no file yet
+            self.assertIn("#d32f2f", win.lbl_saved.styleSheet())
+            with mock.patch("kibsim.ui.power_tree_panel.QMessageBox"):
+                win.sc_save.activated.emit()
+            self.assertEqual(win.lbl_saved.text(), "Saved")
+            self.assertIn("#2e7d32", win.lbl_saved.styleSheet())
+            win.spin_scale_pct.setValue(12.0)                               # a setting
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Unsaved changes")
+            win.spin_scale_pct.setValue(5.0)                                # back to the saved value
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Saved")
+            win.power_tree.rails[0].nominal_voltage = 3.3                   # the power tree
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Unsaved changes")
+        finally:
+            win.close()
+
+    def test_thermal_window_component_table(self):
+        from unittest import mock
+        from kibsim.thermal.model import ComponentThermal
+        from kibsim.ui.thermal_window import ThermalWindow
+        win = ThermalWindow(None, project=self._project())
+        try:
+            with mock.patch("kibsim.ui.power_tree_panel.QMessageBox"):
+                win.sc_save.activated.emit()
+            self.assertEqual(win.lbl_saved.text(), "Saved")
+            win.add_component_row(ComponentThermal("Q1", power_w=0.5))
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Unsaved changes")
+        finally:
+            win.close()
+
+    def test_impedance_window(self):
+        from kibsim.ui.impedance_window import ImpedanceWindow
+        win = ImpedanceWindow(None, project=self._project())
+        try:
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Unsaved changes")
+            win.sc_save.activated.emit()
+            self.assertEqual(win.lbl_saved.text(), "Saved")
+            win.spin_tol.setValue(3.0)
+            win.lbl_saved.refresh()
+            self.assertEqual(win.lbl_saved.text(), "Unsaved changes")
+        finally:
+            win.close()
+
+    def test_no_project_shows_nothing(self):
+        from kibsim.ui.main_window import MainWindow
+        win = MainWindow(None, project=None)
+        try:
+            win.lbl_saved.refresh()
+            self.assertIsNone(win.lbl_saved.state)
+            self.assertTrue(win.lbl_saved.isHidden())
+        finally:
+            win.close()

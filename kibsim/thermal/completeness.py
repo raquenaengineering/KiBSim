@@ -84,11 +84,31 @@ def check_completeness(rails, pad_nets: Dict[str, List[Tuple[str, str]]], compon
 
     path_nets = set(solved)
     load_refs = set()
+    element_refs = {e.ref_des for r in rails for e in getattr(r, "series_elements", [])}
     for rail in rails:
+        by_from = {}
+        for e in getattr(rail, "series_elements", []):
+            by_from.setdefault(e.from_net, []).append(e)
         for load in rail.loads:
             ref = load.component_ref.ref_des
             load_refs.add(ref)
             if not load.total_current:
+                continue
+            if load.return_net and load.return_net != rail.return_net_name and load.return_pad_names:
+                # returns through series elements: complete if the chain reaches a solved return net
+                net, chain, seen = load.return_net, [], set()
+                while net != rail.return_net_name and len(by_from.get(net, [])) == 1 and net not in seen:
+                    seen.add(net)
+                    chain.append(net)
+                    net = by_from[net][0].to_net
+                if net == rail.return_net_name and rail.return_net_name in solved:
+                    path_nets.update(chain)
+                    continue
+                report.findings.append(Finding(
+                    "path", f"{ref} ({load.total_current:g} A on {rail.net_name}): its return on "
+                            f"{load.return_net} does not reach {rail.return_net_name or 'a return net'} through "
+                            f"series elements", ref=ref, nets=(load.return_net,)))
+                path_nets.add(load.return_net)
                 continue
             own = set(load.pad_names) | set(load.return_pad_names)
             others = {(num, net) for num, net in pad_nets.get(ref, []) if net and num not in own}
@@ -113,7 +133,8 @@ def check_completeness(rails, pad_nets: Dict[str, List[Tuple[str, str]]], compon
     regulators = {x for r in rails for reg in r.child_regulators
                   for x in (reg.input_ref_des, reg.output_ref_des) if x}
     for ref, pads in sorted(pad_nets.items()):
-        if _prefix(ref) not in POWER_PREFIXES or ref in sources or ref in load_refs or ref in regulators:
+        if (_prefix(ref) not in POWER_PREFIXES or ref in sources or ref in load_refs or ref in regulators
+                or ref in element_refs):
             continue
         nets = sorted({net for _n, net in pads if net in path_nets})
         if len(nets) < 2:

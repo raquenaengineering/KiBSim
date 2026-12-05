@@ -12,9 +12,10 @@ from typing import Callable, Dict, List, Optional
 import numpy as np
 import shapely
 
-from kibsim.core.models import PowerRail, VoltageRegulator
+from kibsim.core.models import PowerRail, SeriesElement, VoltageRegulator
 from kibsim.kicad.extractor import GeometryExtractor
 from kibsim.kicad.outline import extract_board_outline
+from kibsim.kicad.overlay import extract_front_overlay
 from kibsim.simulation.grid_check import gap_warning, narrow_gaps
 from kibsim.simulation.mesh import Mesher, Mesh
 from kibsim.simulation.solver import Solver
@@ -63,14 +64,71 @@ class LoadReport:
 
 
 @dataclass
+class SeriesReport:
+    """Current, resistance, drop and loss of one series element (low-side switch, shunt...)."""
+    rail: str
+    name: str
+    ref_des: str
+    current: float                    # A
+    resistance_ohm: float             # at the temperature used
+    temperature_c: Optional[float] = None   # None: R at its 25 °C value
+    v_from: Optional[float] = None    # mean voltage at its from pads (e.g. drain)
+    v_to: Optional[float] = None      # mean voltage at its to pads (e.g. source, on GND)
+
+    @property
+    def drop(self) -> float:
+        return self.current * self.resistance_ohm
+
+    @property
+    def power_w(self) -> float:
+        return self.current ** 2 * self.resistance_ohm
+
+
+def element_currents(rail: PowerRail):
+    """({id(element): current}, [problems]): each load returning on another net than the rail's
+    return net sends its current through the chain of series elements from that net to the
+    return net."""
+    currents = {id(e): 0.0 for e in rail.series_elements}
+    problems = []
+    by_from = {}
+    for e in rail.series_elements:
+        by_from.setdefault(e.from_net, []).append(e)
+    for load in rail.loads:
+        net = load.return_net
+        if not net or net == rail.return_net_name or not load.total_current:
+            continue
+        seen = set()
+        while net != rail.return_net_name:
+            options = by_from.get(net, [])
+            if len(options) != 1 or net in seen:
+                problems.append(
+                    f"{load.component_ref.ref_des}: its return on {load.return_net} does not lead to "
+                    f"{rail.return_net_name or 'a return net'} through the series elements of {rail.net_name}"
+                    + (f" ({len(options)} elements start at {net})" if len(options) > 1 else ""))
+                break
+            seen.add(net)
+            currents[id(options[0])] += load.total_current
+            net = options[0].to_net
+    return currents, problems
+
+
+def format_series_report(rep: "SeriesReport") -> str:
+    t = f" at {rep.temperature_c:.0f} °C" if rep.temperature_c is not None else ""
+    return (f"{rep.current:g} A, R {rep.resistance_ohm * 1e3:.3f} mΩ{t}, drop {rep.drop * 1e3:.2f} mV, "
+            f"loss {rep.power_w:.3f} W")
+
+
+@dataclass
 class SystemResult:
     stackup: dict
     solve_order: List[str] = field(default_factory=list)
     rails: Dict[str, RailResult] = field(default_factory=dict)  # in solve order
     elapsed_s: float = 0.0  # wall time of the whole run, incl. stackup and skipped rails
     board_outline: list = field(default_factory=list)  # Edge.Cuts polylines, (N, 2) arrays in mm
+    board_overlay: object = None  # front silkscreen / mask openings (kicad.overlay.BoardOverlay), display only
     warnings: List[str] = field(default_factory=list)  # e.g. mesh step too coarse for the copper
     load_reports: List[LoadReport] = field(default_factory=list)
+    series_reports: List[SeriesReport] = field(default_factory=list)
 
 
 def format_timings(timings: Dict[str, float]) -> str:
@@ -197,6 +255,8 @@ class SystemSimulator:
         self.cache_meshes = False
         self._mesh_cache = {}
         self.mesh_hook: Optional[Callable[[str, Mesh], None]] = None
+        # Temperatures (°C) of series elements by reference, for R(T) (set by electro-thermal runs)
+        self.element_temperatures: Dict[str, float] = {}
 
     def log(self, msg: str):
         if self.log_callback:
@@ -331,6 +391,9 @@ class SystemSimulator:
         # Board outline (Edge.Cuts) for display only
         result.board_outline = extract_board_outline(self.board, log=self.log)
         self.log(f"Board outline: {len(result.board_outline)} Edge.Cuts polyline(s)")
+        if getattr(self, "_overlay", None) is None:          # once per simulator (coupled runs repeat run())
+            self._overlay = extract_front_overlay(self.board, log=self.log)
+        result.board_overlay = self._overlay
 
         fed_by_regulator = {reg.output_rail_name for r in rails for reg in r.child_regulators}
 
@@ -357,9 +420,16 @@ class SystemSimulator:
                 solved_return[net] = rr
                 result.rails[net] = rr
 
-        def return_potential(rail, ref_des, pad_names):
+        # 2b. Nets behind series elements (e.g. a low-side switch's drain net), from the return
+        # net outwards: the element's from pads sit at V(to pads) + I x R(T)
+        for rail in supply_rails:
+            returns_elsewhere = any(l.return_net and l.return_net != rail.return_net_name for l in rail.loads)
+            if rail.series_elements or returns_elsewhere:
+                self._solve_series_nets(rail, extractor, stackup, grid_size_mm, result, solved_return)
+
+        def return_potential(rail, ref_des, pad_names, net=None):
             """Mean return-net voltage at the given pads, or None (no return path simulated)."""
-            rr = solved_return.get(rail.return_net_name)
+            rr = solved_return.get(net or rail.return_net_name)
             if rr is None or not pad_names:
                 return None
             return self._mean_voltage(rr, ref_des, pad_names)
@@ -457,10 +527,11 @@ class SystemSimulator:
             for k, load in enumerate(rail.loads):
                 nodes = load_nodes.get((rail.net_name, k), [])
                 v_sup = _mean([rr.results.get(n) for n in nodes]) if rr is not None else None
-                v_ret = return_potential(rail, load.component_ref.ref_des, load.return_pad_names)
+                ret_net = load.return_net or rail.return_net_name
+                v_ret = return_potential(rail, load.component_ref.ref_des, load.return_pad_names, ret_net)
                 rep = LoadReport(rail.net_name, load.component_ref.ref_des, rail.nominal_voltage,
                                  load.total_current, v_sup, v_ret,
-                                 rail.return_net_name if v_ret is not None else "")
+                                 ret_net if v_ret is not None else "")
                 result.load_reports.append(rep)
                 if rep.v_load is not None:
                     self.log(f"  Load {rep.ref_des} on {rail.net_name}: {format_load_report(rep)}")
@@ -535,6 +606,83 @@ class SystemSimulator:
                  f"[{len(mesh.nodes):,} nodes, {rr.elapsed_s:.2f} s: {format_timings(timings)}]")
         return rr
 
+    def _solve_series_nets(self, rail, extractor, stackup, grid_size_mm, result, solved):
+        """Solve the nets between the rail's loads and its return net, behind series elements.
+
+        Each element's from pads are held at V(to pads, on the already solved net) + I x R(T);
+        the loads returning on that net push their current in at their return pads, and
+        elements ending on it (a chain) push theirs in at their to pads."""
+        currents, problems = element_currents(rail)
+        for msg in problems:
+            result.warnings.append(f"WARNING: {msg}")
+            self.log(f"  WARNING: {msg}")
+        pending = [e for e in rail.series_elements if currents.get(id(e))]
+        for e in rail.series_elements:
+            if not currents.get(id(e)):
+                self.log(f"  Note: series element {e.name} carries no current (no load returns through it).")
+        progress = True
+        while pending and progress:
+            progress = False
+            for e in list(pending):
+                if e.to_net not in solved:
+                    continue
+                if e.from_net in solved:
+                    pending.remove(e)
+                    continue
+                group = [x for x in pending if x.from_net == e.from_net and x.to_net in solved]
+                self._solve_series_net(e.from_net, group, rail, currents, extractor, stackup, grid_size_mm,
+                                       result, solved)
+                for x in group:
+                    pending.remove(x)
+                progress = True
+        for e in pending:
+            msg = (f"series element {e.name}: its to net {e.to_net} is not simulated (needs a source return "
+                   f"pin there, or another element leading to {rail.return_net_name})")
+            result.warnings.append(f"WARNING: {msg}")
+            self.log(f"  WARNING: {msg}")
+
+    def _solve_series_net(self, net, elements, rail, currents, extractor, stackup, grid_size_mm, result, solved):
+        self.log(f"Processing net behind series element(s) {', '.join(e.name for e in elements)}: {net}")
+        meshed = self._mesh_net(net, extractor, stackup, grid_size_mm, result)
+        if meshed is None:
+            return
+        mesh, timings = meshed
+        t = time.perf_counter()
+        sources, loads = [], []
+        for e in elements:
+            i = currents[id(e)]
+            temp = self.element_temperatures.get(e.ref_des)
+            r = e.resistance_at(temp)
+            v_to = self._mean_voltage(solved[e.to_net], e.ref_des, e.to_pads)
+            if v_to is None:
+                self.log(f"  WARNING: Series element {e.name}: pads {e.to_pads} not found on {e.to_net}.")
+                v_to = 0.0
+            v_from = v_to + i * r
+            nodes = self.get_mesh_nodes(mesh, e.ref_des, e.from_pads)
+            if not nodes:
+                self.log(f"  WARNING: Series element {e.name} pads {e.from_pads} found NO mesh nodes on {net}!")
+            sources.extend({'node_id': n, 'voltage': v_from} for n in nodes)
+            rep = SeriesReport(rail.net_name, e.name, e.ref_des, i, r, temp, v_from, v_to)
+            result.series_reports.append(rep)
+            self.log(f"  Series element {e.name}: {format_series_report(rep)}")
+        for load in rail.loads:
+            if load.return_net == net and load.return_pad_names and load.total_current:
+                nodes = self.get_mesh_nodes(mesh, load.component_ref.ref_des, load.return_pad_names)
+                if not nodes:
+                    self.log(f"  WARNING: Load {load.component_ref.ref_des} return pads {load.return_pad_names} "
+                             f"found NO mesh nodes on {net}!")
+                    continue
+                loads.extend({'node_id': n, 'current': -load.total_current / len(nodes)} for n in nodes)
+        for x in rail.series_elements:          # a chain: elements ending on this net
+            if x.to_net == net and currents.get(id(x)):
+                nodes = self.get_mesh_nodes(mesh, x.ref_des, x.to_pads)
+                loads.extend({'node_id': n, 'current': -currents[id(x)] / len(nodes)} for n in nodes)
+        timings["setup"] = time.perf_counter() - t
+        rr = self._solve(net, mesh, sources, loads, timings, "return")
+        if rr is not None:
+            solved[net] = rr
+            result.rails[net] = rr
+
     def _mean_voltage(self, rail_result, ref_des, pad_names):
         nodes = self.get_mesh_nodes(rail_result.mesh, ref_des, pad_names)
         return _mean([rail_result.results.get(n) for n in nodes])
@@ -573,12 +721,28 @@ class SystemSimulator:
             for load in rail.loads:
                 if not load.return_pad_names or not load.total_current:
                     continue
+                if load.return_net and load.return_net != net:
+                    continue          # returns through series elements: injected below at their pins
                 nodes = self.get_mesh_nodes(mesh, load.component_ref.ref_des, load.return_pad_names)
                 if not nodes:
                     self.log(f"  WARNING: Load {load.component_ref.ref_des} return pads {load.return_pad_names} "
                              f"found NO mesh nodes on {net}!")
                     continue
                 loads.extend({'node_id': n, 'current': -load.total_current / len(nodes)} for n in nodes)
+
+        # Series elements ending on this net (e.g. a low-side switch's source pins) push the
+        # current of the loads behind them into it
+        for rail in users:
+            currents, _problems = element_currents(rail)
+            for e in rail.series_elements:
+                i = currents.get(id(e), 0.0)
+                if e.to_net != net or not i:
+                    continue
+                nodes = self.get_mesh_nodes(mesh, e.ref_des, e.to_pads)
+                if not nodes:
+                    self.log(f"  WARNING: Series element {e.name} pads {e.to_pads} found NO mesh nodes on {net}!")
+                    continue
+                loads.extend({'node_id': n, 'current': -i / len(nodes)} for n in nodes)
 
         # Regulator GND pins: the regulator draws I_out - I_in from the return net
         for rail in supply_rails:

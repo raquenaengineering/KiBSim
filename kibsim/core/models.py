@@ -34,14 +34,19 @@ class UnifiedLoad:
     Represents a component acting as a current load.
     distribution_mode: 'UNIFORM' divides current equally among enabled pads.
 
-    return_pad_names: pads of the same footprint on the rail's return net, where the
-    load's current goes back (its GND pins). The load sees V(pads) - V(return pads).
+    return_pad_names: pads of the same footprint where the load's current goes back: on the
+    rail's return net (its GND pins), or on return_net. The load sees V(pads) - V(return pads).
+
+    return_net: the net the return pads are on, if not the rail's return net – e.g. the drain
+    net of a low-side switch. That net must lead to the rail's return net through series
+    elements (SeriesElement) of the rail. "": the rail's return net.
     """
     component_ref: ComponentRef
     total_current: float = 0.0
     pad_names: List[str] = field(default_factory=list)
     distribution_mode: str = "UNIFORM"
     return_pad_names: List[str] = field(default_factory=list)
+    return_net: str = ""
 
 @dataclass
 class VoltageRegulator:
@@ -69,6 +74,31 @@ class VoltageRegulator:
     gnd_pad_names: List[str] = field(default_factory=list)
 
 @dataclass
+class SeriesElement:
+    """A part the rail's return current passes through: a low-side MOSFET switch, a shunt
+    resistor, a fuse... joining two nets with a resistance.
+
+    The current enters at from_pads (on from_net, e.g. the MOSFET's drain) and leaves at
+    to_pads (on to_net, e.g. its source pins on GND), towards the rail's return net. It carries
+    the current of every load of the rail whose return passes through it; it dissipates
+    I² R(T) in its footprint, with R(T) = resistance_ohm x (1 + temp_coeff x (T - 25 °C)).
+    """
+    name: str
+    ref_des: str
+    from_net: str
+    from_pads: List[str]
+    to_net: str
+    to_pads: List[str]
+    resistance_ohm: float
+    temp_coeff: float = 0.0          # 1/K, e.g. 0.005 for +0.5 %/K (R_DS(on) ~1.5x at 125 °C)
+
+    def resistance_at(self, temp_c: Optional[float]) -> float:
+        if temp_c is None or not self.temp_coeff:
+            return self.resistance_ohm
+        return self.resistance_ohm * max(0.0, 1.0 + self.temp_coeff * (temp_c - 25.0))
+
+
+@dataclass
 class PowerRail:
     """
     High-level representation of a power domain.
@@ -84,6 +114,8 @@ class PowerRail:
     loads: List[UnifiedLoad] = field(default_factory=list)
     # Regulators where this rail is the INPUT
     child_regulators: List[VoltageRegulator] = field(default_factory=list)
+    # Parts the rail's return current passes through (low-side switches, shunts...)
+    series_elements: List[SeriesElement] = field(default_factory=list)
     
     def add_source(self, source: UnifiedSource):
         self.sources.append(source)

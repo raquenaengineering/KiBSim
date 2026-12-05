@@ -6,6 +6,7 @@ from PySide6.QtGui import QVector4D
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget
 
 from kibsim.visualization.layer_grid import LayerGrid, mesh_to_layer_grids
+from kibsim.kicad.overlay import F_CU as F_CU_LAYER  # KiCad API id of F.Cu: the mask is shown on its map
 
 pg.setConfigOptions(imageAxisOrder="col-major", antialias=False)
 
@@ -34,6 +35,64 @@ def highlight_active_tab(tab_widget, color):
     """Give the selected tab of a QTabWidget a solid background colour."""
     tab_widget.tabBar().setStyleSheet(_TAB_STYLE.format(color=color))
 OUTLINE_COLOR = (230, 230, 230)  # board outline: light grey, readable over the map and black
+SILK_COLOR = (255, 255, 255, 230)  # front silkscreen: thin white lines over the map
+MASK_RGBA = (20, 140, 60, 90)      # front solder mask: translucent green (~35 %), openings clear
+
+
+def silk_xy(overlay):
+    """(x, y) arrays of the front silkscreen polylines, NaN-separated (one plot item), or None."""
+    silk = getattr(overlay, "silk", None) if overlay else None
+    if not silk:
+        return None
+    return outline_xy(silk)
+
+
+def mask_region_of(overlay, outline):
+    """The front mask (board minus openings) as shapely geometry, cached on the overlay; None if none."""
+    if not overlay or not outline or not getattr(overlay, "mask_openings", None):
+        return None
+    cache = overlay.__dict__.setdefault("_region_cache", {})
+    key = id(outline)
+    if key not in cache:
+        try:
+            cache[key] = overlay.mask_region(outline)
+        except Exception:
+            cache[key] = None
+    return cache[key]
+
+
+def mask_path_item(region):
+    """A filled path item (odd-even: openings stay clear) for a 2D plot, or None."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QBrush, QColor, QPainterPath, QPolygonF
+    from PySide6.QtWidgets import QGraphicsPathItem
+    if region is None or region.is_empty:
+        return None
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.OddEvenFill)
+    polys = getattr(region, "geoms", [region])
+    for poly in polys:
+        for ring in [poly.exterior, *poly.interiors]:
+            path.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring.coords]))
+    item = QGraphicsPathItem(path)
+    item.setBrush(QBrush(QColor(*MASK_RGBA)))
+    item.setPen(Qt.PenStyle.NoPen)
+    return item
+
+
+def mask_rgba(region, bounds, max_pixels=4_000_000):
+    """(nx, ny, 4) uint8 image of the mask over bounds (xmin, ymin, xmax, ymax), and its pixel step."""
+    import shapely
+    xmin, ymin, xmax, ymax = bounds
+    step = max(0.1, ((xmax - xmin) * (ymax - ymin) / max_pixels) ** 0.5)
+    xs = xmin + (np.arange(int(np.ceil((xmax - xmin) / step)) + 1)) * step
+    ys = ymin + (np.arange(int(np.ceil((ymax - ymin) / step)) + 1)) * step
+    X, Y = np.meshgrid(xs, ys, indexing="ij")
+    shapely.prepare(region)
+    inside = shapely.contains_xy(region, X, Y)
+    img = np.zeros(X.shape + (4,), dtype=np.uint8)
+    img[inside] = MASK_RGBA
+    return np.ascontiguousarray(img), step
 
 
 def drop_colormap(return_net=False):
@@ -150,7 +209,8 @@ class LayerPlot(QWidget):
     """2D voltage map of one copper layer, with hover readout and colour bar."""
 
     def __init__(self, grid: LayerGrid, layer_name: str, levels, outline=None, parent=None, cmap=None,
-                 fmt=None, empty_text="no copper", quantity=("voltage", "Voltage (V)")):
+                 fmt=None, empty_text="no copper", quantity=("voltage", "Voltage (V)"), overlay=None,
+                 show_mask=False, silk_visible=True, mask_visible=True):
         super().__init__(parent)
         self.fmt = fmt or format_volts
         self.empty_text = empty_text
@@ -193,6 +253,22 @@ class LayerPlot(QWidget):
             pi.addItem(self.outline_item)
             pi.autoRange()  # frame the whole board, not just this rail's copper
 
+        # Front solder mask (F.Cu map only) and front silkscreen, to locate the results
+        self.mask_item = None
+        region = mask_region_of(overlay, outline) if show_mask else None
+        if region is not None:
+            self.mask_item = mask_path_item(region)
+            if self.mask_item is not None:
+                self.mask_item.setZValue(8)
+                pi.addItem(self.mask_item, ignoreBounds=True)
+        self.silk_item = None
+        sxy = silk_xy(overlay)
+        if sxy is not None:
+            self.silk_item = pg.PlotDataItem(*sxy, connect="finite", pen=pg.mkPen(SILK_COLOR, width=1))
+            self.silk_item.setZValue(9)
+            pi.addItem(self.silk_item, ignoreBounds=True)
+        self.set_overlay_visible(silk_visible, mask_visible)
+
         # Voltage label that follows the mouse pointer over copper
         self.cursor_label = pg.TextItem(color=(255, 255, 255), fill=pg.mkBrush(0, 0, 0, 180),
                                         anchor=(-0.08, 1.15))  # just above-right of the pointer
@@ -205,6 +281,12 @@ class LayerPlot(QWidget):
 
     def set_levels(self, lo, hi):
         self.color_bar.setLevels(values=(lo, hi))
+
+    def set_overlay_visible(self, silk=True, mask=True):
+        if self.silk_item is not None:
+            self.silk_item.setVisible(bool(silk))
+        if self.mask_item is not None:
+            self.mask_item.setVisible(bool(mask))
 
     def fit_view(self):
         """Zoom so the board (outline and copper) fills the canvas."""
@@ -256,7 +338,8 @@ class Rail3DView(QWidget):
     """
 
     def __init__(self, grids, layer_order, levels, outline=None, layer_names=None, parent=None, cmap=None,
-                 fmt=None, quantity=("voltage", "Voltage (V)")):
+                 fmt=None, quantity=("voltage", "Voltage (V)"), overlay=None, silk_visible=True,
+                 mask_visible=True):
         super().__init__(parent)
         self.fmt = fmt or format_volts
         self.quantity = quantity
@@ -265,6 +348,8 @@ class Rail3DView(QWidget):
         self.cmap = cmap or _colormap()
         self.planes = {}  # layer_id -> (GLImageItem, LayerGrid)
         self.outline_items = []
+        self.silk_item = None
+        self.mask_item = None
         self.color_bar = None
         self.layer_names = layer_names or {}
         try:
@@ -327,6 +412,32 @@ class Rail3DView(QWidget):
                                           width=1.5, antialias=True, glOptions=gl_options)
                 self.view.addItem(lines)
                 self.outline_items.append(lines)
+
+        # Front solder mask and silkscreen on the top plane (F.Cu's height if this view has it).
+        # Their blend keeps the framebuffer opaque (alpha: ONE, ONE_MINUS_SRC_ALPHA): with the plain
+        # blend, translucent pixels lowered the stored alpha and Qt showed them magenta.
+        z_top = layer_z.get(F_CU_LAYER, max(layer_z.values()))
+        overlay_gl = {GL.GL_DEPTH_TEST: False, GL.GL_BLEND: True,
+                      'glBlendFuncSeparate': (GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA,
+                                              GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)}
+        region = mask_region_of(overlay, outline)
+        if region is not None:
+            try:
+                img, step = mask_rgba(region, (xmin, ymin, xmax, ymax))
+                self.mask_item = gl.GLImageItem(img, glOptions=overlay_gl)
+                self.mask_item.scale(step, -step, 1)
+                self.mask_item.translate(xmin - step / 2, -(ymin - step / 2), z_top)
+                self.view.addItem(self.mask_item)
+            except Exception:
+                self.mask_item = None
+        silk = getattr(overlay, "silk", None) if overlay else None
+        if silk:
+            seg = outline_segments_3d(silk, z_top)
+            if len(seg):
+                self.silk_item = gl.GLLinePlotItem(pos=seg, mode="lines", color=tuple(c / 255 for c in SILK_COLOR),
+                                                   width=1.0, antialias=True, glOptions=overlay_gl)
+                self.view.addItem(self.silk_item)
+        self.set_overlay_visible(silk_visible, mask_visible)
 
         # Bounding box of everything drawn, in view coordinates (y flipped)
         self._bbox = ((xmin, xmax), (-ymax, -ymin), (0.0, (len(order) - 1) * spacing))
@@ -427,6 +538,12 @@ class Rail3DView(QWidget):
         for item, g in self.planes.values():
             item.setData(grid_to_rgba(g, levels, self.cmap))
 
+    def set_overlay_visible(self, silk=True, mask=True):
+        if self.silk_item is not None:
+            self.silk_item.setVisible(bool(silk))
+        if self.mask_item is not None:
+            self.mask_item.setVisible(bool(mask))
+
     def set_levels(self, lo, hi):
         if self.color_bar is None:
             return
@@ -438,7 +555,8 @@ class Rail3DView(QWidget):
 class RailResultsWidget(QTabWidget):
     """Tabs for one rail: '3D View' plus one map per copper layer."""
 
-    def __init__(self, rail_result, stackup, scale_pct, board_outline=None, parent=None, auto=False):
+    def __init__(self, rail_result, stackup, scale_pct, board_outline=None, parent=None, auto=False,
+                 overlay=None, silk_visible=True, mask_visible=True):
         super().__init__(parent)
         highlight_active_tab(self, VIEW_TAB_COLOR)
         self.rail_result = rail_result
@@ -451,15 +569,17 @@ class RailResultsWidget(QTabWidget):
         self.cmap = drop_colormap(return_net=getattr(rail_result, "role", "supply") == "return")
 
         layer_names = {lid: copper.get(lid, {}).get("name", str(lid)) for lid in grids}
+        vis = dict(silk_visible=silk_visible, mask_visible=mask_visible)
         self.view_3d = Rail3DView(grids, layer_order, levels, outline=board_outline, layer_names=layer_names,
-                                  cmap=self.cmap)
+                                  cmap=self.cmap, overlay=overlay, **vis)
         self.addTab(self.view_3d, "3D View")
 
         self.layer_plots = []
         ordered = [lid for lid in layer_order if lid in grids] + sorted(set(grids) - set(layer_order))
         for lid in ordered:
             name = copper.get(lid, {}).get("name", str(lid))
-            plot = LayerPlot(grids[lid], name, levels, outline=board_outline, cmap=self.cmap)
+            plot = LayerPlot(grids[lid], name, levels, outline=board_outline, cmap=self.cmap, overlay=overlay,
+                             show_mask=lid == F_CU_LAYER, **vis)
             self.layer_plots.append(plot)
             self.addTab(plot, name)
 
@@ -469,6 +589,11 @@ class RailResultsWidget(QTabWidget):
         self.view_3d.set_levels(lo, hi)
         for plot in self.layer_plots:
             plot.set_levels(lo, hi)
+
+    def set_overlay_visible(self, silk=True, mask=True):
+        """Show / hide the front silkscreen and solder mask on every view."""
+        for view in [self.view_3d] + self.layer_plots:
+            view.set_overlay_visible(silk, mask)
 
     def step_view(self, delta):
         """Next/previous view (3D, then layers). Does nothing past the first/last view."""

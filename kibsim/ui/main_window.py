@@ -290,6 +290,21 @@ class MainWindow(QMainWindow):
         sett.addWidget(self.chk_scale_auto)
         sett.addSpacing(20)
 
+        # Front silkscreen / solder mask over the result views (a "view" section of the config)
+        self.chk_silk = QCheckBox("Silkscreen")
+        self.chk_silk.setChecked(True)
+        self.chk_silk.setToolTip("Draw the front silkscreen (component outlines, references, board text) over "
+                                 "every result view, to locate the results on the board.")
+        self.chk_mask = QCheckBox("Solder mask")
+        self.chk_mask.setChecked(True)
+        self.chk_mask.setToolTip("Front solder mask as a translucent green layer on the F.Cu map and the 3D view; "
+                                 "exposed copper (pads, mask openings) stays clear.")
+        self._view_in_file = False
+        for chk in (self.chk_silk, self.chk_mask):
+            chk.toggled.connect(self._on_overlay_changed)
+            sett.addWidget(chk)
+        sett.addSpacing(20)
+
         self.chk_electrothermal = QCheckBox("Advanced: copper at its simulated temperature")
         self.chk_electrothermal.setToolTip(
             "Electro-thermal DC: the board temperature is simulated with the Electro-thermal settings saved "
@@ -354,6 +369,10 @@ class MainWindow(QMainWindow):
 
         self.lbl_timing = QLabel("")
         self.statusBar().addPermanentWidget(self.lbl_timing)
+        # Saved / Unsaved changes (config file), polled
+        from kibsim.ui.save_state import SaveStateLabel
+        self.lbl_saved = SaveStateLabel(self.config_is_saved, self)
+        self.statusBar().addPermanentWidget(self.lbl_saved)
 
         self._init_shortcuts()
 
@@ -385,6 +404,10 @@ class MainWindow(QMainWindow):
         full.activated.connect(self.toggle_full_screen)
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.activated.connect(lambda: self.isFullScreen() and self.showNormal())
+
+        # Ctrl+S: save the config file (power tree + settings), from any tab
+        self.sc_save = QShortcut(QKeySequence(QKeySequence.StandardKey.Save), self)
+        self.sc_save.activated.connect(self.save_config_shortcut)
 
         # Run / stop from any tab. Text fields keep these keys while typing
         # (Qt gives a focused line edit priority over single-letter shortcuts).
@@ -443,6 +466,35 @@ class MainWindow(QMainWindow):
                 if new.tabText(i) == view_name:
                     new.setCurrentIndex(i)
                     break
+
+    def config_file_path(self):
+        """Where the config is saved (<project dir>/<project>.kibsim.json), None if unknown."""
+        from pathlib import Path
+        from kibsim.ui.power_tree_panel import CONFIG_SUFFIX
+        p = self.project
+        if p is not None and getattr(p, "path", None) and getattr(p, "name", None):
+            return Path(p.path) / f"{p.name}{CONFIG_SUFFIX}"
+        if self.board_identity:
+            return Path(os.path.splitext(self.board_identity)[0] + CONFIG_SUFFIX)
+        return None
+
+    def config_is_saved(self):
+        """True: the power tree and settings equal the config file; False: they differ (or no file
+        yet); None: no project path."""
+        from kibsim.core.config_manager import build_config, read_config_json, same_content
+        path = self.config_file_path()
+        if path is None or not hasattr(self, "power_tree"):
+            return None
+        saved = read_config_json(str(path))
+        if saved is None:
+            return False
+        return same_content(build_config(self.power_tree.rails, str(path), self.dc_settings()), saved)
+
+    def save_config_shortcut(self):
+        path = self.power_tree.on_save_config(quiet=True)
+        if path is not None:
+            self.statusBar().showMessage(f"Configuration saved to {path.name}", 4000)
+        self.lbl_saved.refresh()
 
     def toggle_full_screen(self):
         if self.isFullScreen():
@@ -646,13 +698,28 @@ class MainWindow(QMainWindow):
         for view in self.rail_views:
             view.set_scale(self.spin_scale_pct.value(), auto)
 
+    def _on_overlay_changed(self, *_args):
+        """Show / hide the silkscreen and solder mask on the views built so far (new views pick
+        up the current state when they are built)."""
+        for view in self.rail_views:
+            if hasattr(view, "set_overlay_visible"):
+                view.set_overlay_visible(self.chk_silk.isChecked(), self.chk_mask.isChecked())
+
+    def view_settings(self):
+        """The "view" section (shared by the windows); left out while it is the default and not in
+        the file yet, so existing projects do not show unsaved changes."""
+        s = {"silkscreen": self.chk_silk.isChecked(), "solder_mask": self.chk_mask.isChecked()}
+        return {"view": s} if self._view_in_file or not all(s.values()) else {}
+
     # -- settings saved in the project config (section "dc") -------------------
 
     def dc_settings(self):
         """This simulation's settings for the config file."""
-        return {"dc": {"scale_range_pct": self.spin_scale_pct.value(),
-                       "scale_auto": self.chk_scale_auto.isChecked(),
-                       "electrothermal": self.chk_electrothermal.isChecked()}}
+        out = {"dc": {"scale_range_pct": self.spin_scale_pct.value(),
+                      "scale_auto": self.chk_scale_auto.isChecked(),
+                      "electrothermal": self.chk_electrothermal.isChecked()}}
+        out.update(self.view_settings())
+        return out
 
     def apply_settings(self, sections):
         """Restore settings read from the config file (missing values keep their defaults)."""
@@ -663,6 +730,11 @@ class MainWindow(QMainWindow):
             self.chk_scale_auto.setChecked(bool(dc["scale_auto"]))
         if "electrothermal" in dc:
             self.chk_electrothermal.setChecked(bool(dc["electrothermal"]))
+        view = (sections or {}).get("view")
+        if isinstance(view, dict):
+            self._view_in_file = True
+            self.chk_silk.setChecked(bool(view.get("silkscreen", True)))
+            self.chk_mask.setChecked(bool(view.get("solder_mask", True)))
         self._on_scale_changed()
 
     def _update_results_ui(self):
@@ -676,6 +748,13 @@ class MainWindow(QMainWindow):
                     + ("" if info.converged else " - NOT converged") + "\n\n")
         for warning in getattr(result, "warnings", []):
             txt += f"{warning}\n\n"
+        series = getattr(result, "series_reports", [])
+        if series:
+            from kibsim.simulation.system import format_series_report
+            txt += "Series elements:\n"
+            for rep in series:
+                txt += f"  {rep.name} on {rep.rail}: {format_series_report(rep)}\n"
+            txt += "\n"
         reports = [r for r in getattr(result, "load_reports", []) if r.v_load is not None]
         if reports:
             txt += "Voltage at the loads (supply pins - return pins):\n"
@@ -699,7 +778,10 @@ class MainWindow(QMainWindow):
         def builder(r):
             return lambda: RailResultsWidget(r, result.stackup, self.spin_scale_pct.value(),
                                              board_outline=result.board_outline,
-                                             auto=self.chk_scale_auto.isChecked())
+                                             auto=self.chk_scale_auto.isChecked(),
+                                             overlay=getattr(result, "board_overlay", None),
+                                             silk_visible=self.chk_silk.isChecked(),
+                                             mask_visible=self.chk_mask.isChecked())
 
         # Supply rails first, then return nets (solved first, but looked at last).
         # Adding the first tab makes it current, which builds it (currentChanged).

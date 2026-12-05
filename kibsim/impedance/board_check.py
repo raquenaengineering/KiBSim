@@ -80,6 +80,7 @@ class Layout:
     segments: List[TrackSeg]
     zones: Dict[int, List[Tuple[str, object]]]     # layer -> [(net name, shapely polygon)]
     outline: list = field(default_factory=list)     # board outline polylines (mm), for the map
+    overlay: object = None                          # front silkscreen (kicad.overlay.BoardOverlay), for the map
 
     def nets_with_tracks(self):
         return sorted({s.net for s in self.segments if s.net})
@@ -129,7 +130,8 @@ def extract_layout(board, log=None) -> Layout:
     outline = extract_board_outline(board, log)
     if log:
         log(f"Read {len(segments)} track pieces and zone fills on {len(zones)} layers.")
-    return Layout(segments, zones, outline)
+    from kibsim.kicad.overlay import extract_front_overlay
+    return Layout(segments, zones, outline, overlay=extract_front_overlay(board, log))
 
 
 # -- results ----------------------------------------------------------------

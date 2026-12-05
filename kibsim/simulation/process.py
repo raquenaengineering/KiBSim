@@ -34,7 +34,9 @@ def slim_result(result: SystemResult) -> SystemResult:
     """
     slim = SystemResult(stackup=result.stackup, solve_order=list(result.solve_order),
                         elapsed_s=result.elapsed_s, board_outline=list(result.board_outline),
-                        warnings=list(result.warnings), load_reports=list(result.load_reports))
+                        board_overlay=result.board_overlay,
+                        warnings=list(result.warnings), load_reports=list(result.load_reports),
+                        series_reports=list(result.series_reports))
     for name, rail in result.rails.items():
         mesh = rail.mesh
         n = len(mesh.node_map)

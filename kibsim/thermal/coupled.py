@@ -66,15 +66,33 @@ class ThermalSystemResult:
     def board_outline(self):
         return self.dc.board_outline
 
+    @property
+    def board_overlay(self):
+        return self.dc.board_overlay
 
-def component_powers(rails, loads_dissipate=False, load_power=None, passed_on=None):
-    """{ref: [(watts, origin, text)]} from the power tree: regulator losses, and V x I of the
-    loads that dissipate it: load_power[ref] (True/False) if given, else loads_dissipate.
+
+def component_powers(rails, loads_dissipate=False, load_power=None, passed_on=None, element_temps=None):
+    """{ref: [(watts, origin, text)]} from the power tree: regulator losses, series elements'
+    I² R(T) (element_temps: {ref: °C}; missing: R at 25 °C), and V x I of the loads that
+    dissipate it: load_power[ref] (True/False) if given, else loads_dissipate.
     passed_on: if a dict, collects {ref: watts} of the loads NOT counted as heat."""
+    from kibsim.simulation.system import element_currents
     load_power = load_power or {}
+    element_temps = element_temps or {}
     out: Dict[str, list] = {}
     if not rails:
         return out
+    for rail in rails:
+        currents, _problems = element_currents(rail)
+        for e in rail.series_elements:
+            i = currents.get(id(e), 0.0)
+            if not i:
+                continue
+            t = element_temps.get(e.ref_des)
+            r = e.resistance_at(t)
+            where = f" at {t:.0f} °C" if t is not None and e.temp_coeff else ""
+            out.setdefault(e.ref_des, []).append(
+                (i * i * r, "series", f"{e.name}: {i:g} A² x {r * 1e3:.3f} mΩ{where}"))
     by_name = {r.net_name: r for r in rails}
     total = {}
     for rail in topological_sort_rails(rails):            # leaves first
@@ -202,6 +220,17 @@ class _Field:
         return out
 
 
+def element_temperatures(model, T, entries):
+    """{ref: °C} of series elements: the junction's if modelled (θJB), else the board under its pads."""
+    out = {}
+    for ref, e in entries.items():
+        if e["junction"] is not None:
+            out[ref] = float(T[e["junction"]])
+        elif e["nodes"]:
+            out[ref] = float(np.mean(T[e["nodes"]]))
+    return out
+
+
 def temperature_hook(solution):
     """mesh hook: copper conductances at the temperature of each connection."""
     def hook(_net, mesh):
@@ -249,6 +278,10 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
             entry = model.add_component(comp, 0.0, comp.role)
         elif comp.power_w is not None:
             entry = model.add_component(comp, comp.power_w, "manual" if ref in window_powers else "field")
+            computed = [p for p, o, _t in auto.get(ref, []) if o == "series"]
+            if computed:
+                log(f"  Note: {ref}: the entered {comp.power_w:g} W is used instead of its series element's "
+                    f"computed {sum(computed):.3f} W (I² R); clear the power to use the computed value.")
         elif ref in auto:
             entry = model.add_component(comp, sum(p for p, _o, _t in auto[ref]),
                                         "+".join(sorted({o for _p, o, _t in auto[ref]})))
@@ -260,6 +293,11 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
             continue
         if entry["note"]:
             warnings.append(f"{ref}: {entry['note']}")
+
+    # Series elements: their I² R(T) follows the temperature each round (unless a power was entered)
+    series_entries = {e["comp"].ref: e for e in model.components
+                      if "series" in e["origin"] and e["comp"].power_w is None}
+    load_flags = {r: c.load_power for r, c in comps.items() if c.load_power is not None}
 
     sim = SystemSimulator(board, debug=debug, log_callback=log)
     sim.cache_meshes = True
@@ -300,6 +338,12 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
         else:                          # extrapolated: the next steps start a new series
             prev_sol, prev_step = None, None
         sim.mesh_hook = temperature_hook(_Field(model, t_used, settings.ambient_c))
+        if series_entries:
+            temps = element_temperatures(model, _Field(model, t_used, settings.ambient_c).T, series_entries)
+            sim.element_temperatures = temps
+            new = component_powers(rails, settings.loads_dissipate_default, load_flags, element_temps=temps)
+            for ref, entry in series_entries.items():
+                entry["power"] = sum(p for p, _o, _t in new.get(ref, []))
         log("Solving the power tree again with the copper resistance at temperature...")
         dc = sim.run(rails, grid_size_mm=grid_mm)
 
@@ -311,7 +355,8 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
     if have_dc and keep_dc:
         dc_out = slim_result(dc)
     else:
-        dc_out = SystemResult(stackup=dc.stackup, board_outline=list(dc.board_outline), warnings=list(dc.warnings))
+        dc_out = SystemResult(stackup=dc.stackup, board_outline=list(dc.board_outline), warnings=list(dc.warnings),
+                              board_overlay=dc.board_overlay)
     result = ThermalSystemResult(
         dc=dc_out,
         temperature=sol.layer_grids(), grid=(model.x0, model.y0, model.h), ambient_c=settings.ambient_c,
@@ -325,6 +370,9 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
     if not result.dc.board_outline:
         from kibsim.kicad.outline import extract_board_outline
         result.dc.board_outline = extract_board_outline(board)
+    if not result.dc.board_overlay:
+        from kibsim.kicad.overlay import extract_front_overlay
+        result.dc.board_overlay = extract_front_overlay(board, log)
     result.elapsed_s = time.perf_counter() - t0
     log(f"Electro-thermal run finished in {result.elapsed_s:.1f} s")
     return result

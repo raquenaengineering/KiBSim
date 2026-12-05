@@ -16,7 +16,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -25,7 +25,7 @@ from kibsim.core.config_manager import load_sections, save_sections
 from kibsim.impedance.board_check import Cancelled, ImpedanceChecker, extract_layout, pair_partner
 from kibsim.kicad.board_identity import board_identity
 from kibsim.ui.main_window import LOG_COLOURS, log_level, window_title
-from kibsim.ui.results_view import OUTLINE_COLOR, outline_xy
+from kibsim.ui.results_view import OUTLINE_COLOR, SILK_COLOR, outline_xy, silk_xy
 
 CONFIG_SUFFIX = ".kibsim.json"
 OLD_CONFIG_SUFFIX = ".kipida.json"
@@ -113,6 +113,13 @@ class ImpedanceWindow(QMainWindow):
         self._log_signal.connect(self._append_log, Qt.ConnectionType.QueuedConnection)
         self._init_ui()
         self._load_settings()
+        # Ctrl+S: save this window's settings (the "impedance" section of the config file)
+        from PySide6.QtGui import QKeySequence, QShortcut
+        self.sc_save = QShortcut(QKeySequence(QKeySequence.StandardKey.Save), self)
+        self.sc_save.activated.connect(self.save_config_shortcut)
+        from kibsim.ui.save_state import SaveStateLabel
+        self.lbl_saved = SaveStateLabel(self.config_is_saved, self)
+        self.statusBar().addPermanentWidget(self.lbl_saved)
         QTimer.singleShot(0, self.reload_board)
 
     # -- layout ---------------------------------------------------------------
@@ -207,6 +214,13 @@ class ImpedanceWindow(QMainWindow):
         legend = "   ".join(f"<span style='color: rgb{c}'>■</span> {s}" for s, c in STATUS_COLOURS.items())
         mrow.addWidget(QLabel(legend))
         mrow.addStretch(1)
+        self.chk_silk = QCheckBox("Silkscreen")
+        self.chk_silk.setChecked(True)
+        self.chk_silk.setToolTip("Draw the front silkscreen (component outlines, references) over the map.")
+        self.chk_silk.toggled.connect(self._on_silk_toggled)
+        self._view_in_file = False
+        self._silk_item = None
+        mrow.addWidget(self.chk_silk)
         self.btn_fit_nets = QPushButton("Fit nets")
         self.btn_fit_nets.setToolTip("Zoom onto the checked tracks")
         self.btn_fit_nets.clicked.connect(lambda: self.zoom_to_nets())
@@ -411,15 +425,26 @@ class ImpedanceWindow(QMainWindow):
         return None
 
     def impedance_settings(self):
-        return {"impedance": {
+        out = {"impedance": {
             "selected_nets": sorted(self._selected),
             "targets": dict(sorted(self._targets.items())),
             "default_target_single": self.spin_single.value(),
             "default_target_diff": self.spin_diff.value(),
             "tolerance_pct": self.spin_tol.value(),
         }}
+        if self._view_in_file or not self.chk_silk.isChecked():
+            # the "view" section is shared with the DC / thermal windows: keep their mask setting
+            view = dict(getattr(self, "_view_section", {}) or {})
+            view["silkscreen"] = self.chk_silk.isChecked()
+            out["view"] = view
+        return out
 
     def apply_settings(self, sections):
+        view = (sections or {}).get("view")
+        if isinstance(view, dict):
+            self._view_in_file = True
+            self._view_section = dict(view)
+            self.chk_silk.setChecked(bool(view.get("silkscreen", True)))
         imp = (sections or {}).get("impedance", {})
         self._selected = set(imp.get("selected_nets", []))
         self._targets = {k: float(v) for k, v in imp.get("targets", {}).items()}
@@ -442,13 +467,35 @@ class ImpedanceWindow(QMainWindow):
                 return
 
     def save_settings(self):
+        """Returns the path saved to, or None."""
         path = self.config_path()
         if path is None:
-            return
+            return None
         try:
             save_sections(str(path), self.impedance_settings())
+            return path
         except Exception as e:
             self.log(f"WARNING: Could not save the settings to {path}: {e}")
+            return None
+
+    def save_config_shortcut(self):
+        path = self.save_settings()
+        if path is not None:
+            self.log(f"Settings saved to {path.name}")
+            self.statusBar().showMessage(f"Settings saved to {path.name}", 4000)
+        self.lbl_saved.refresh()
+
+    def config_is_saved(self):
+        """True: this window's settings equal the "impedance" section of the config file."""
+        from kibsim.core.config_manager import read_config_json, same_content
+        path = self.config_path()
+        if path is None:
+            return None
+        saved = read_config_json(str(path))
+        if saved is None or "impedance" not in saved:
+            return False
+        mine = self.impedance_settings()
+        return all(name in saved and same_content(values, saved[name]) for name, values in mine.items())
 
     # -- run ------------------------------------------------------------------
 
@@ -585,6 +632,14 @@ class ImpedanceWindow(QMainWindow):
         layer = self.combo_layer.currentData()
         # The other tracks of the board, faint, as a position reference
         layout = self._result_layout or self.layout_data
+        # Front silkscreen, on every layer, to locate the tracks on the board
+        self._silk_item = None
+        sxy = silk_xy(getattr(layout, "overlay", None))
+        if sxy is not None:
+            self._silk_item = pg.PlotDataItem(*sxy, connect="finite", pen=pg.mkPen(SILK_COLOR, width=1))
+            self._silk_item.setZValue(-1)          # under the checked tracks
+            self._silk_item.setVisible(self.chk_silk.isChecked())
+            self.plot.addItem(self._silk_item, ignoreBounds=True)
         if layout is not None:
             ctx = [(s.x0, s.y0, s.x1, s.y1) for s in layout.segments if layer is None or s.layer == layer]
             if ctx:
@@ -604,6 +659,10 @@ class ImpedanceWindow(QMainWindow):
                                               pen=pg.mkPen(STATUS_COLOURS.get(status, (255, 255, 255)), width=3)))
         self._update_highlight()
         self.zoom_to_nets()
+
+    def _on_silk_toggled(self, on):
+        if self._silk_item is not None:
+            self._silk_item.setVisible(bool(on))
 
     def zoom_to_nets(self):
         """Zoom onto the checked tracks shown (the whole board if there are none)."""
