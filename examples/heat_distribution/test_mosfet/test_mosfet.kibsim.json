@@ -1,0 +1,528 @@
+{
+  "version": "1.0",
+  "rails": [
+    {
+      "net_name": "+24V_1",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_1",
+      "sources": [
+        {
+          "ref_des": "J101",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J102",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_1"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q101",
+          "ref_des": "Q101",
+          "from_net": "LOAD_N_1",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_1",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_2",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_2",
+      "sources": [
+        {
+          "ref_des": "J201",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J202",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_2"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q201",
+          "ref_des": "Q201",
+          "from_net": "LOAD_N_2",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_2",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_3",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_3",
+      "sources": [
+        {
+          "ref_des": "J301",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J302",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_3"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q301",
+          "ref_des": "Q301",
+          "from_net": "LOAD_N_3",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_3",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_4",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_4",
+      "sources": [
+        {
+          "ref_des": "J401",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J402",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_4"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q401",
+          "ref_des": "Q401",
+          "from_net": "LOAD_N_4",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_4",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_5",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_5",
+      "sources": [
+        {
+          "ref_des": "J501",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J502",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_5"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q501",
+          "ref_des": "Q501",
+          "from_net": "LOAD_N_5",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_5",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_6",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_6",
+      "sources": [
+        {
+          "ref_des": "J601",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J602",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_6"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q601",
+          "ref_des": "Q601",
+          "from_net": "LOAD_N_6",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_6",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_7",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_7",
+      "sources": [
+        {
+          "ref_des": "J701",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J702",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_7"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q701",
+          "ref_des": "Q701",
+          "from_net": "LOAD_N_7",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_7",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    },
+    {
+      "net_name": "+24V_8",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND_8",
+      "sources": [
+        {
+          "ref_des": "J801",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J802",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N_8"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q801",
+          "ref_des": "Q801",
+          "from_net": "LOAD_N_8",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND_8",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    }
+  ],
+  "dc": {
+    "scale_range_pct": 5.0,
+    "scale_auto": false,
+    "electrothermal": false
+  },
+  "thermal": {
+    "settings": {
+      "ambient_c": 25.0,
+      "h_conv_top": 8.0,
+      "h_conv_bottom": 4.0,
+      "eps_mask": 0.9,
+      "eps_copper": null,
+      "k_dielectric_xy": 0.8,
+      "k_dielectric_z": 0.3,
+      "k_mask": 0.25,
+      "grid_mm": 0.5,
+      "plating_mm": 0.025,
+      "coupling": true,
+      "max_coupling_iterations": 8,
+      "tolerance_c": 0.1,
+      "loads_dissipate_default": false,
+      "heatsink_contact_k_w": 0.1
+    },
+    "cooling_preset": "Still air, board horizontal",
+    "components": [
+      {
+        "ref": "Q101",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J101",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J102",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q201",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J201",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J202",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q301",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J301",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J302",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q401",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J401",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J402",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q501",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J501",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J502",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q601",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J601",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J602",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q701",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J701",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J702",
+        "power_w": 0.1
+      },
+      {
+        "ref": "Q801",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J801",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J802",
+        "power_w": 0.1
+      }
+    ]
+  }
+}
