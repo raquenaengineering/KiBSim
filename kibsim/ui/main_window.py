@@ -179,15 +179,23 @@ class SimulationWorker(QThread):
                 exc = PowerTreeCycleError(text)
             elif err_type == "board":
                 exc = BoardMismatchError(text)
+            elif err_type == "thermal":
+                exc = ThermalSetupError(text)
             else:
                 exc = RuntimeError(f"{err_type}: {text}")
             self.failed.emit(exc, tb)
         return True
 
 
+class ThermalSetupError(RuntimeError):
+    """The electro-thermal part of a run could not be set up or solved."""
+
+
 class MainWindow(QMainWindow):
     """The DC Drop simulation window (opened from the start window, see ui.start_window)."""
     TAB_CONFIG, TAB_RESULTS, TAB_LOG = 0, 1, 2
+    SHOWS_THERMAL = False      # the Electro-thermal window shows temperatures, not the DC part
+    thermal_info = None        # set after an advanced (electro-thermal) DC run
     closed = Signal()   # emitted once the window has really closed
 
     # Thread-safe logging: any thread emits, the GUI thread appends
@@ -276,9 +284,18 @@ class MainWindow(QMainWindow):
         self.chk_scale_auto.setToolTip("Colour scale from each rail's simulated minimum (red) to maximum (blue), "
                                        "whatever the Scale range %.")
         self.chk_scale_auto.toggled.connect(self._on_scale_changed)
-        sett.addWidget(QLabel("Scale range (%):"))
+        self.lbl_scale_pct = QLabel("Scale range (%):")
+        sett.addWidget(self.lbl_scale_pct)
         sett.addWidget(self.spin_scale_pct)
         sett.addWidget(self.chk_scale_auto)
+        sett.addSpacing(20)
+
+        self.chk_electrothermal = QCheckBox("Advanced: copper at its simulated temperature")
+        self.chk_electrothermal.setToolTip(
+            "Electro-thermal DC: the board temperature is simulated with the Electro-thermal settings saved "
+            "in the project's config (cooling, component powers), the copper resistance follows it, and the "
+            "power tree is solved again until it settles. Slower; the results show here as usual.")
+        sett.addWidget(self.chk_electrothermal)
         sett.addSpacing(20)
 
         self.chk_debug = QCheckBox("Enable Debug Log")
@@ -480,13 +497,19 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "KiBSim", "No power rails defined.")
             return
 
+        from kibsim.kicad.unsaved import check_saved
+        if not check_saved(self, self.board, self.log):     # always simulate the saved board
+            return
+        target = self._run_target()
+        if target is False:       # refused (a message was shown)
+            return
         self.tabs.setCurrentIndex(self.TAB_LOG)
         self.log(f"--- Starting System Simulation ({len(rails)} rails) ---")
         self._set_busy(True)
 
         self._run_grid_mm = self.spin_grid_size.value()
         self._worker = SimulationWorker(rails, self._run_grid_mm, self.chk_debug.isChecked(),
-                                        target=self.simulation_target, parent=self,
+                                        target=target, parent=self,
                                         expected_board=self.board_identity)
         self._worker.log_message.connect(self.log)
         self._worker.succeeded.connect(self._on_sim_succeeded)
@@ -494,6 +517,38 @@ class MainWindow(QMainWindow):
         self._worker.cancelled.connect(self._on_sim_cancelled)
         self._worker.finished.connect(self._on_worker_finished)
         self._worker.start()
+
+    def _run_target(self):
+        """The function the simulation process runs; False if the run is refused.
+
+        With the advanced electro-thermal option, the DC run is coupled with the board
+        temperature, using the Electro-thermal settings saved in the config file."""
+        if not self.chk_electrothermal.isChecked():
+            return self.simulation_target
+        thermal = self._saved_thermal_section()
+        if not thermal or "settings" not in thermal:
+            QMessageBox.warning(
+                self, "Electro-thermal settings missing",
+                "The advanced option uses the Electro-thermal settings of this project (cooling, component "
+                "powers), but none have been saved yet.\n\nOpen the Electro-thermal simulation, set it up, "
+                "run it and save the configuration (Save Config) first.")
+            return False
+        from functools import partial
+        from kibsim.thermal.coupled import run_dc_electrothermal
+        self.log("Advanced: copper at its simulated temperature (Electro-thermal settings from the config).")
+        return partial(run_dc_electrothermal, settings=thermal.get("settings", {}),
+                       components=thermal.get("components", []))
+
+    def _saved_thermal_section(self):
+        from kibsim.core.config_manager import load_sections
+        path = self.power_tree._existing_config_path()
+        if path is None:
+            return None
+        try:
+            return load_sections(str(path)).get("thermal")
+        except Exception as e:
+            self.log(f"WARNING: Could not read {path}: {e}")
+            return None
 
     def is_simulating(self):
         return self._worker is not None and self._worker.isRunning()
@@ -510,6 +565,12 @@ class MainWindow(QMainWindow):
         self.log(f"--- Simulation stopped by the user after {secs:.2f} s ---")
 
     def _on_sim_succeeded(self, result):
+        # Advanced electro-thermal DC: the result carries the temperatures; this window shows its DC part
+        self.thermal_info = None
+        if not self.SHOWS_THERMAL and hasattr(result, "temperature") and hasattr(result, "dc"):
+            self.thermal_info = result
+            result.dc.elapsed_s = result.elapsed_s
+            result = result.dc
         self.system_result = result
         self._run_ticker.stop()
         self.lbl_timing.setText(f"Simulation {result.elapsed_s:.2f} s | rendering plots...")
@@ -552,6 +613,13 @@ class MainWindow(QMainWindow):
         elif isinstance(exc, BoardMismatchError):
             self.log(f"ERROR: {exc}")
             QMessageBox.critical(self, "Different board", str(exc))
+        elif isinstance(exc, ThermalSetupError):
+            self.log(f"ERROR: The electro-thermal part could not be run: {exc}")
+            self.log(tb)
+            QMessageBox.critical(
+                self, "Electro-thermal part failed",
+                f"The temperature simulation could not be run:\n\n{exc}\n\nFix it in the Electro-thermal "
+                "window first (run it there), or switch off the advanced option.")
         else:
             self.log(f"System Solve Error: {exc}")
             self.log(tb)
@@ -583,7 +651,8 @@ class MainWindow(QMainWindow):
     def dc_settings(self):
         """This simulation's settings for the config file."""
         return {"dc": {"scale_range_pct": self.spin_scale_pct.value(),
-                       "scale_auto": self.chk_scale_auto.isChecked()}}
+                       "scale_auto": self.chk_scale_auto.isChecked(),
+                       "electrothermal": self.chk_electrothermal.isChecked()}}
 
     def apply_settings(self, sections):
         """Restore settings read from the config file (missing values keep their defaults)."""
@@ -592,12 +661,19 @@ class MainWindow(QMainWindow):
             self.spin_scale_pct.setValue(float(dc["scale_range_pct"]))
         if "scale_auto" in dc:
             self.chk_scale_auto.setChecked(bool(dc["scale_auto"]))
+        if "electrothermal" in dc:
+            self.chk_electrothermal.setChecked(bool(dc["electrothermal"]))
         self._on_scale_changed()
 
     def _update_results_ui(self):
         result = self.system_result
         txt = "System Simulation Results:\n==========================\n"
         txt += f"Simulation time: {result.elapsed_s:.2f} s\n\n"
+        info = self.thermal_info if not self.SHOWS_THERMAL else None
+        if info is not None:
+            txt += (f"Copper at its simulated temperature (electro-thermal): hottest {info.t_max:.1f} °C, "
+                    f"ambient {info.ambient_c:.1f} °C, {len(info.history)} iteration(s)"
+                    + ("" if info.converged else " - NOT converged") + "\n\n")
         for warning in getattr(result, "warnings", []):
             txt += f"{warning}\n\n"
         reports = [r for r in getattr(result, "load_reports", []) if r.v_load is not None]

@@ -73,7 +73,11 @@ class ThermalSettings:
     coupling: bool = True            # copper resistance follows the temperature (iterate with DC)
     max_coupling_iterations: int = 8
     tolerance_c: float = 0.1
-    loads_dissipate: bool = True     # loads turn their V x I into heat in their footprint
+    # Loads of the power tree say where current goes, not what heats: by default they do NOT
+    # turn their V x I into heat (a connector passing power on must stay cool). Enable it per
+    # load (ComponentThermal.load_power) or for all loads here. (Configs saved before this
+    # default existed used "loads_dissipate", on: that key is deliberately not read.)
+    loads_dissipate_default: bool = False
     heatsink_contact_k_w: float = 0.1   # pads -> heatsink footprint (solder)
 
     def to_dict(self):
@@ -96,6 +100,8 @@ class ComponentThermal:
     theta_sa: Optional[float] = None   # K/W heatsink -> air (on the part, or a heatsink footprint)
     role: str = "component"            # component | heatsink | fixed
     fixed_c: Optional[float] = None    # °C for role "fixed"
+    tj_max: Optional[float] = None     # °C maximum junction temperature (pass/fail check)
+    load_power: Optional[bool] = None  # a power-tree load dissipates V x I: True/False, None = default
 
     def to_dict(self):
         return {k: v for k, v in asdict(self).items() if v is not None and not (k == "role" and v == "component")}
@@ -117,6 +123,7 @@ class ThermalBoard:
     pads: Dict[str, List[Tuple[int, object]]] = field(default_factory=dict)            # ref -> [(layer, poly)]
     body_area_mm2: Dict[str, float] = field(default_factory=dict)
     finish: str = ""
+    pad_nets: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)   # ref -> [(pad number, net)]
 
 
 @dataclass
@@ -128,6 +135,29 @@ class ComponentResult:
     t_board: Optional[float] = None   # mean temperature of the board under its pads
     heat_to_board_w: Optional[float] = None
     note: str = ""
+    tj_max: Optional[float] = None
+
+    @property
+    def checked_temperature(self) -> Optional[float]:
+        """The temperature compared with tj_max: the junction's, else the board's under the pads."""
+        return self.t_junction if self.t_junction is not None else self.t_board
+
+    @property
+    def checked_basis(self) -> str:
+        return "junction" if self.t_junction is not None else "board"
+
+    @property
+    def margin_c(self) -> Optional[float]:
+        t = self.checked_temperature
+        return None if self.tj_max is None or t is None else self.tj_max - t
+
+    @property
+    def status(self) -> str:
+        """over / ok / no limit."""
+        m = self.margin_c
+        if m is None:
+            return "no limit"
+        return "over" if m < 0 else "ok"
 
 
 def _copper_layers(stack):
@@ -531,7 +561,8 @@ class ThermalSolution:
             to_board = None
             if tj is not None and tb is not None and comp.theta_jb:
                 to_board = (tj - tb) / comp.theta_jb
-            r = ComponentResult(comp.ref, e["power"], e["origin"], tj, tb, to_board, e["note"])
+            r = ComponentResult(comp.ref, e["power"], e["origin"], tj, tb, to_board, e["note"],
+                                tj_max=comp.tj_max if comp.role == "component" else None)
             if comp.role == "heatsink" and e["junction"] is not None:
                 ts = float(self.T[e["junction"]])
                 r.note = r.note or f"heatsink at {ts:.1f} °C, removes {(ts - self.model.s.ambient_c) / comp.theta_sa:.2f} W"

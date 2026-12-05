@@ -118,6 +118,7 @@ Once "Simulation Success" appears, the UI will jump to the **Results** tab.
   | `F` | Toggle full screen; `Esc` also leaves full screen |
 - **Board outline:** The Edge.Cuts outline is drawn on every view as a position reference, and the 2D maps open framed on the whole board.
 - **Colours:** blue = least drop, then green, yellow, red = most drop. On a supply rail red is the lowest voltage; on a return net (e.g. GND) red is the highest ground rise.
+- **Advanced: copper at its simulated temperature** (checkbox next to the scale settings): the DC run is coupled with the board temperature, using the **Electro-thermal settings saved in the project's config** (cooling, component powers, see below). The drops are then those of the copper at its temperature, shown here as usual, with a summary line (hottest point, iterations). If no Electro-thermal settings have been saved yet, or the temperature simulation fails, a message asks to fix that in the Electro-thermal window first. Saved in the `"dc"` section.
 - **Scale range (%):** The colour scale spans this percentage below each rail's maximum voltage; anything lower shows as red. **Auto** spans each rail's simulated minimum to maximum instead. Return nets always use their full range. On these full ranges, a difference below the readout's resolution (0.1 mV) counts as no drop and is shown blue; a rail with no drop at all is always blue. Changing either updates all plots instantly, without re-running. Both are saved with the configuration (*Save Config*), in a `"dc"` section of `<project>.kibsim.json`.
 
 > [!TIP]
@@ -151,8 +152,8 @@ Board and component temperatures from the copper's I²R losses and the component
 **Heat sources**
 - **Copper:** the I²R loss of every connection of the DC mesh (tracks, planes, vias), of every simulated rail and return net.
 - **Regulators:** linear (Vin − Vout) × Iout, switching Pout × (1/η − 1), put into the regulator's **input** footprint (its output pins are often given on a capacitor).
-- **Loads:** V × I into their footprint (*Loads dissipate V × I*, on by default; set a load's power to 0, or switch it off, for parts that pass their power on, e.g. connectors).
-- **Your own values** per component, in the **Thermal** tab or as footprint fields (see below).
+- **Your own values** per component (the usual input of board thermal tools): the **Thermal** tab, footprint fields (see below) or a **CSV** import.
+- **Loads:** a load of the power tree says where current goes, **not** what heats, so by default it adds no heat (a connector passing power on stays cool; the log lists the loads not counted). Set *Load V×I* to *yes* per load, or *All loads dissipate V × I*, for parts that really burn what they draw (e.g. an IC).
 
 **The board model** (2.5D finite volumes, one node per grid cell per copper layer, *Thermal grid* 0.5 mm by default):
 - conduction through **all copper of every net** (planes and pours spread the heat even when they carry no current), the dielectric (FR4 ≈ 0.8 W/m·K in-plane, 0.3 through) and the **plated barrels** of vias and through-hole pads;
@@ -162,11 +163,22 @@ Board and component temperatures from the copper's I²R losses and the component
 - Role **heatsink**: a heatsink footprint soldered or screwed to the board; no power, θSA from its pads to the air.
 - Role **fixed**: pads held at a temperature (cold plate, chassis).
 
-**Footprint fields** (read from the board; the Thermal tab overrides them per value): `Thermal_P` (W), `Thermal_RthJB`, `Thermal_RthJC`, `Thermal_RthCS`, `Thermal_RthSA` (K/W), `Thermal_Role` (`component` / `heatsink` / `fixed`), `Thermal_T` (°C, for `fixed`). Units in the text are ignored ("1.2 W", "35 K/W").
+**Footprint fields** (read from the board; the Thermal tab overrides them per value): `Thermal_P` (W), `Thermal_RthJB`, `Thermal_RthJC`, `Thermal_RthCS`, `Thermal_RthSA` (K/W), `Thermal_Role` (`component` / `heatsink` / `fixed`), `Thermal_T` (°C, for `fixed`), `Thermal_TjMax` (°C). Units in the text are ignored ("1.2 W", "35 K/W").
 
-**Coupling:** with *Copper resistance follows the temperature*, each DC mesh connection's resistance is raised by 0.393 %/°C at its temperature and the power tree solved again (meshes reused), until the temperatures change by less than 0.1 °C. The drop maps of the rails then show the drops at temperature.
+**CSV import / export** of the component table (*Import CSV...*, *Export CSV...*): columns `ref, role, power_w, load_power, theta_jb, theta_jc, theta_cs, theta_sa, fixed_c, tj_max` in any order; friendlier headers work too (`Reference`, `Power (W)`, `RthJB`, `Tj max (°C)`...), other columns are ignored. Comma, semicolon or tab separated, decimal comma accepted. Importing replaces the rows with the same reference and adds the others.
 
-**Results:** a **Temperature** tab (3D view and a map per copper layer, blue = ambient, red = hottest; hover for the temperature), the hottest point, the heat balance (copper + components = heat to the air), and per component its power, board temperature under its pads and junction temperature; then the rails' drop maps as in DC Drop.
+**Temperature limits:** give a component a **Tj max** (table or `Thermal_TjMax`) and the results list it as **OVER** or within its limit, with the margin. The junction temperature is checked where there is one (θJB given), otherwise the board temperature under its pads. Components over their limit are also flagged in the log.
+
+**Completeness check** (the model only heats what it is told about, so a part that carries the current but has no power, e.g. a MOSFET switch, would otherwise stay silently cold):
+- *Incomplete current path:* a load whose current returns on a net that is not simulated (e.g. a low-side switch's drain net), whose return pins are not set, or a return net without a source return pin.
+- *Parts on the current path without a power:* transistors, diodes, ICs, inductors, fuses, resistors, relays, transformers (Q, D, U, L, F, R, K, T) joining two nets of the current path with no power given or computed.
+- *Unknown is not 0 W:* an explicit 0 W (table or `Thermal_P = 0`) means "checked, negligible" and silences the warning for that part; an empty value keeps warning.
+
+Before a run, missing heat sources are listed in a dialog: **Edit components** (adds the flagged parts to the table and opens the Thermal tab), **Run anyway** or **Cancel**. In the results, a **yellow banner** names what is missing; on the layer maps, parts carrying heat are outlined and labelled (e.g. "U3 0.65 W") and flagged parts get a dashed magenta outline ("? Q43: no power"); the summary has a **Heat sources** section: copper loss per net, each component's power and origin, the loads not counted as heat, and what is missing. The findings are also logged as warnings.
+
+**Coupling:** with *Copper resistance follows the temperature*, each DC mesh connection's resistance is raised by 0.393 %/°C at its temperature and the power tree solved again (meshes reused), until the temperatures match those the resistance was taken at (within 0.1 °C). When the copper's self-heating is strong, each round closes only part of the gap; the steady trend is then extrapolated, which typically settles in about 6 rounds.
+
+**Results:** a **Temperature** tab (3D view and a map per copper layer, blue = ambient, red = hottest; hover for the temperature), the hottest point, the heat balance (copper + components = heat to the air), the pass/fail list against Tj max, and per component its power, board temperature under its pads and junction temperature. This window shows the temperatures only: the power tree is solved underneath (it sets the copper heat), but its voltage drops belong to the DC Drop window (see its advanced option below).
 
 **Checked against analytic results:** uniform heating with convection (exact), with radiation (to 0.05 K), a heated copper strip with fixed ends (parabola, within 3 %), the drop through the dielectric (1 %), a via barrel (0.5 %), and the junction/heatsink models. Limits: steady state only; air flow as one coefficient per face; component bodies as a single case-to-air path; the board edges do not cool.
 

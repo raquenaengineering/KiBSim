@@ -36,6 +36,7 @@ FIELD_MAP = {
     "thermal_rthcs": "theta_cs",
     "thermal_rthsa": "theta_sa",
     "thermal_t": "fixed_c",
+    "thermal_tjmax": "tj_max",
 }
 ROLE_FIELD = "thermal_role"
 _NUMBER = re.compile(r"[-+]?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?")
@@ -98,6 +99,46 @@ def _fields_of(fp):
     return out
 
 
+def _pad_net_list(gv, pads):
+    out = []
+    for pad in pads:
+        num = str(gv(pad, 'number', '') or '')
+        net = gv(gv(pad, 'net'), 'name', '') or ''
+        if num or net:
+            out.append((num, net))
+    return out
+
+
+def read_footprints(board):
+    """({ref: [(pad number, net)]}, {ref: ComponentThermal from its Thermal_* fields}) – a quick
+    read for the completeness check before a run."""
+    ex = GeometryExtractor(board)
+    gv = ex._get_val
+    pad_nets, fields = {}, {}
+    for fp in ex._get_board_items('footprints'):
+        ref = _ref_of(gv, fp)
+        pads = gv(fp, 'pads')
+        if pads is None:
+            pads = gv(gv(fp, 'definition'), 'pads', []) or []
+        pad_nets[ref] = _pad_net_list(gv, pads)
+        comp = component_from_fields(ref, _fields_of(fp))
+        if comp is not None:
+            fields[ref] = comp
+    return pad_nets, fields
+
+
+def footprint_boxes(tb):
+    """{ref: [(layer, x0, y0, x1, y1)]}: bounding box of each footprint's pads per copper layer."""
+    out = {}
+    for ref, plist in tb.pads.items():
+        by_layer = {}
+        for lid, poly in plist:
+            by_layer.setdefault(lid, []).append(poly.bounds)
+        out[ref] = [(lid, min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+                    for lid, bs in by_layer.items()]
+    return out
+
+
 def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, log=None):
     """(ThermalBoard, {ref: ComponentThermal from fields}, stack source text)."""
     log = log or (lambda m: None)
@@ -143,13 +184,14 @@ def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, 
         holes.append((x, y, drill, list(layers)))
 
     # pads: copper, mask openings, through-hole barrels, per-footprint lists
-    pads_by_ref, body_area, fields_by_ref = {}, {}, {}
+    pads_by_ref, body_area, fields_by_ref, pad_nets = {}, {}, {}, {}
     net_pads, pad_owner = [], []
     for fp in ex._get_board_items('footprints'):
         ref = _ref_of(gv, fp)
         pads = gv(fp, 'pads')
         if pads is None:
             pads = gv(gv(fp, 'definition'), 'pads', []) or []
+        pad_nets[ref] = _pad_net_list(gv, pads)
         for pad in pads:
             layers = [l for l in ex._pad_layers(pad) if l in copper_set]
             if not layers:
@@ -219,7 +261,7 @@ def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, 
 
     tb = ThermalBoard(stack=stack, copper=copper, outline=outline, holes=holes,
                       mask_open={k: unary_union(v) if v else None for k, v in mask_open.items()},
-                      pads=pads_by_ref, body_area_mm2=body_area, finish=finish)
+                      pads=pads_by_ref, body_area_mm2=body_area, finish=finish, pad_nets=pad_nets)
     log(f"Thermal board: {len(copper)} copper layers, {len(holes)} plated holes, {len(pads_by_ref)} footprints, "
         f"finish '{finish or 'unknown'}'.")
     return tb, fields_by_ref, stackup.get("stack_source", "")

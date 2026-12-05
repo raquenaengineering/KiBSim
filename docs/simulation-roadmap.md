@@ -1,7 +1,8 @@
 # KiBSim – simulation roadmap and development notes
 
 Critical notes for further development, collected from the development conversation
-([conversation-log.md](conversation-log.md)). They record what exists, what was found on
+([conversation-log.md](conversation-log.md)). Every manual test on real or test boards is recorded in
+[validation-log.md](validation-log.md). They record what exists, what was found on
 real boards, the decisions taken, the options discussed and their trade-offs.
 
 *State as of 2026-12-05.*
@@ -24,7 +25,7 @@ EMI/EMC and reliability are out of scope for now.
 
 ## 2. Open items waiting for a decision
 
-1. **Thermal "baseline"** (proposed, not started) – see §3.3.
+1. *(done 2026-12-05: thermal baseline, see §3.3)*
 2. **Impedance: via / pad transitions** – the reference-plane check flags the last ~0.6 mm
    before every via as *no reference* (the via's antipad in the plane + the coverage margin;
    found on the powermeter USB pair, all pieces within 0.6 mm of their via). Proposal:
@@ -92,7 +93,7 @@ Temperature-dependent power (tables) exists in some CFD tools as an advanced opt
 Rule kept from the design discussion: use **θJB and θJC**, never θJA – θJA was measured on a JEDEC
 test board, so it already contains a board and would count it twice.
 
-### 3.3 Baseline (match the usual tools) – proposed next step
+### 3.3 Baseline (match the usual tools) – **implemented 2026-12-05**
 
 - **Power per component as the primary input** (Thermal table, `Thermal_P` field) – exists.
 - **"Loads dissipate V × I" off by default**, enabled per load (for parts that really consume what
@@ -100,6 +101,49 @@ test board, so it already contains a board and would count it twice.
 - Regulator losses stay computed (convenience beyond the usual tools).
 - **Tj max per component** (table / `Thermal_TjMax` field) and a **pass/fail list** in the results.
 - **CSV import/export** of the component power table.
+
+Implementation notes: setting `loads_dissipate_default` (False) replaces the old key
+`loads_dissipate`, which is deliberately not read (it was saved as `true` by default, e.g. in the
+test board's config); per component `load_power` (yes/no/default); `tj_max` per component and
+field `Thermal_TjMax`; the check uses the junction temperature, else the board temperature under
+the pads; components with only a Tj max (no power) are still checked; the log lists the loads not
+counted as heat. CSV: `kibsim/thermal/component_csv.py` (separator detected, decimal comma,
+friendly headers).
+
+Result on the test board after the baseline (Q43 with an illustrative 1.2 W, θJB 1.5 K/W):
+J1 no longer heats (its 480 W is listed as passed on). The board still reaches **~250–290 °C**,
+and that is real: the +24V connection is a single **2 mm × 25.7 mm track (35 µm) carrying 20 A**
+(6.2 mΩ → 2.5 W at 20 °C, 3.9–4.2 W hot with the coupling). IPC-2221's formula gives ~400 °C rise for
+such an isolated track; the GND pours spread part of the heat. The track is undersized for 20 A –
+or the 20 A in the power tree is not the tested current. The drain-net track (2 mm × 8.3 mm) also
+carries the 20 A but is not simulated until §3.4 item 1.
+
+### 3.3b Window split (decided 2026-12-05)
+
+- The **Electro-thermal window shows only the temperatures** of the whole board (Temperature tab,
+  summary, Tj max list, components). The power tree is still solved underneath (it sets the copper
+  heat), but no rail drop tabs and no DC text.
+- The **DC Drop window has the advanced option** "copper at its simulated temperature": the coupled
+  heat/DC run, always shown in the DC window. It uses the Electro-thermal settings saved in the
+  config; it **refuses with a message** if none were saved, or if the thermal part fails (board
+  model, components, temperature solve), asking to fix it in the Electro-thermal window first.
+- Coupling convergence: plain fixed-point iteration closes ~60 % of the gap per round on a strongly
+  self-heating track (test board: 155, 213, 236, 244, 248 ... °C, not converged after 8). A geometric
+  extrapolation after two plain rounds (restarting the series after each extrapolation) settles in
+  6 rounds at 249.7 °C. Convergence criterion: the new temperatures match those the copper
+  resistance was taken at, within 0.1 °C.
+
+### 3.3c Completeness check (implemented 2026-12-05)
+
+Problem: the run worked while ignoring the MOSFET of the test board (no power, return path not
+simulated) – the result looked complete. Implemented (all but the structural fix): a check
+(`kibsim/thermal/completeness.py`) with three rules – incomplete current path (load returning on an
+unsimulated net, return pins not set, return net without reference), parts on the current path
+without a power (Q/D/U/L/F/R/K/T joining two current-path nets), and "unknown ≠ 0 W" (explicit 0 W
+acknowledges a part); a pre-run dialog (Edit components / Run anyway / Cancel); a results banner;
+markers on the layer maps (heated parts labelled, flagged parts dashed magenta; not on the 3D view);
+a "Heat sources" section in the summary; log warnings. The structural fix (series element or SPICE
+currents, §3.4 item 1 / §3.5) is still to come; the check stays useful for parts without any model.
 
 ### 3.4 Improvements beyond the baseline (in order of usefulness for power boards)
 

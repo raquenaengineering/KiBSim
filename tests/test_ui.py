@@ -359,7 +359,7 @@ class TestScaleSettings(unittest.TestCase):
                 with mock.patch("kibsim.ui.power_tree_panel.QMessageBox"):
                     panel.on_save_config()
                 self.assertEqual(load_sections(str(Path(d) / "myboard.kibsim.json")),
-                                 {"dc": {"scale_range_pct": 12.5, "scale_auto": True}})
+                                 {"dc": {"scale_range_pct": 12.5, "scale_auto": True, "electrothermal": False}})
                 # Change them, then load the config again: restored
                 win.spin_scale_pct.setValue(5.0)
                 win.chk_scale_auto.setChecked(False)

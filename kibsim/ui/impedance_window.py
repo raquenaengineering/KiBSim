@@ -460,6 +460,9 @@ class ImpedanceWindow(QMainWindow):
         if not nets:
             QMessageBox.information(self, "KiBSim", "Select the nets to check first.")
             return
+        from kibsim.kicad.unsaved import check_saved
+        if not check_saved(self, self.board, self.log):     # always check the saved board
+            return
         self.tabs.setCurrentIndex(self.TAB_LOG)
         self.log(f"--- Impedance check of {len(nets)} nets ---")
         if not self.reload_board() or not self.stack:
