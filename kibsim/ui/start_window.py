@@ -37,6 +37,11 @@ def _dc_window(board, project):
     return MainWindow(board_adapter=board, project=project)
 
 
+def _thermal_window(board, project):
+    from kibsim.ui.thermal_window import ThermalWindow
+    return ThermalWindow(board_adapter=board, project=project)
+
+
 def _impedance_window(board, project):
     from kibsim.ui.impedance_window import ImpedanceWindow
     return ImpedanceWindow(board_adapter=board, project=project)
@@ -48,8 +53,9 @@ SIMULATIONS = [
                "Voltage drop on power rails and their return paths, through tracks, planes and vias; "
                "power trees with linear and switching regulators.", _dc_window),
     Simulation("thermal", "Electro-thermal",
-               "Heating of the copper from its current (I²R) and the temperature rise; later, copper "
-               "resistance rising with temperature."),
+               "Board and component temperatures from the copper's I²R losses and the components' power "
+               "(regulators, loads, your own values), with convection and radiation; copper resistance "
+               "at temperature.", _thermal_window),
     Simulation("trace_impedance", "Trace Impedance (Signal Integrity)",
                "Impedance of the routed tracks of selected nets against their targets: reference planes, "
                "slots, coplanar ground and differential pairs found on the board, solved from the stackup.",

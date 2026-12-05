@@ -110,8 +110,9 @@ class GeometryExtractor:
             layers = self._get_val(ps, 'layers') or self._get_val(ps, 'copper_layers') or []
         return list(layers)
 
-    def _pad_polygons(self, net_pads):
-        """Yield (layer_id, shapely polygon) for each pad on each of its copper layers.
+    def _pad_polygons(self, net_pads, with_pad=False):
+        """Yield (layer_id, shapely polygon) for each pad on each of its copper layers
+        ((layer_id, polygon, pad) with with_pad).
 
         Uses KiCad's exact pad outlines (rotation, rounded corners, ovals, custom
         shapes) via the IPC API, one request per layer. Falls back to drawing the
@@ -135,7 +136,7 @@ class GeometryExtractor:
                 if poly is None or poly.is_empty:
                     poly = self._pad_shape_approx(pad)
                 if poly is not None and not poly.is_empty:
-                    yield lid, poly
+                    yield (lid, poly, pad) if with_pad else (lid, poly)
 
     def _pad_shape_approx(self, pad):
         """Pad outline from its size, shape and angle (fallback when KiCad can't provide it)."""

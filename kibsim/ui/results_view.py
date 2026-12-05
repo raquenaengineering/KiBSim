@@ -138,17 +138,30 @@ def scale_levels(rail_result, scale_pct, auto=False):
     return drop_levels(r.v_max, scale_pct, r.v_min)
 
 
+def format_volts(v):
+    return f"{v:.4f} V"
+
+
+def format_celsius(v):
+    return f"{v:.1f} °C"
+
+
 class LayerPlot(QWidget):
     """2D voltage map of one copper layer, with hover readout and colour bar."""
 
-    def __init__(self, grid: LayerGrid, layer_name: str, levels, outline=None, parent=None, cmap=None):
+    def __init__(self, grid: LayerGrid, layer_name: str, levels, outline=None, parent=None, cmap=None,
+                 fmt=None, empty_text="no copper", quantity=("voltage", "Voltage (V)")):
         super().__init__(parent)
+        self.fmt = fmt or format_volts
+        self.empty_text = empty_text
+        self.quantity = quantity          # (name in the hover hint, colour bar label)
         self.grid = grid
         cmap = cmap or _colormap()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self.readout = QLabel("Hover over the copper to read the voltage")
+        self.readout = QLabel(f"Hover over the {'copper' if empty_text == 'no copper' else 'board'} "
+                              f"to read the {self.quantity[0]}")
         layout.addWidget(self.readout)
 
         self.plot = pg.PlotWidget()
@@ -166,7 +179,7 @@ class LayerPlot(QWidget):
         self.image.setColorMap(cmap)
         pi.addItem(self.image)
 
-        self.color_bar = pg.ColorBarItem(values=levels, colorMap=cmap, label="Voltage (V)",
+        self.color_bar = pg.ColorBarItem(values=levels, colorMap=cmap, label=self.quantity[1],
                                          interactive=True)
         self.color_bar.setImageItem(self.image, insert_in=pi)
 
@@ -201,7 +214,7 @@ class LayerPlot(QWidget):
         v = self.grid.value_at(x_mm, y_mm)
         x_mm, y_mm = round(x_mm, 2) + 0.0, round(y_mm, 2) + 0.0  # avoid "-0.00"
         where = f"X {x_mm:8.2f} mm   Y {y_mm:8.2f} mm"
-        return f"{where}   |   {v:.4f} V" if v is not None else f"{where}   |   no copper"
+        return f"{where}   |   {self.fmt(v)}" if v is not None else f"{where}   |   {self.empty_text}"
 
     def _on_mouse_moved(self, scene_pos):
         vb = self.plot.getPlotItem().vb
@@ -214,7 +227,7 @@ class LayerPlot(QWidget):
         if v is None:
             self.cursor_label.hide()
         else:
-            self.cursor_label.setText(f"{v:.4f} V")
+            self.cursor_label.setText(self.fmt(v))
             self.cursor_label.setPos(p.x(), p.y())
             self.cursor_label.show()
 
@@ -242,8 +255,11 @@ class Rail3DView(QWidget):
     solid at any zoom and far lighter than drawing every node as a point.
     """
 
-    def __init__(self, grids, layer_order, levels, outline=None, layer_names=None, parent=None, cmap=None):
+    def __init__(self, grids, layer_order, levels, outline=None, layer_names=None, parent=None, cmap=None,
+                 fmt=None, quantity=("voltage", "Voltage (V)")):
         super().__init__(parent)
+        self.fmt = fmt or format_volts
+        self.quantity = quantity
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.cmap = cmap or _colormap()
@@ -276,7 +292,7 @@ class Rail3DView(QWidget):
         # Interactive like the 2D maps: dragging its handles re-colours the planes.
         legend = pg.GraphicsLayoutWidget()
         legend.setFixedWidth(110)
-        self.color_bar = pg.ColorBarItem(values=levels, colorMap=self.cmap, label="Voltage (V)",
+        self.color_bar = pg.ColorBarItem(values=levels, colorMap=self.cmap, label=self.quantity[1],
                                          interactive=True)
         legend.addItem(self.color_bar)
         self.color_bar.sigLevelsChanged.connect(lambda bar: self._recolor(bar.levels()))
@@ -288,7 +304,7 @@ class Rail3DView(QWidget):
         row.addWidget(legend)
         layout.addLayout(row, 1)
         layout.addWidget(QLabel("Drag to rotate, scroll to zoom. Top layer is highest. "
-                                "Hover over copper to read the voltage."))
+                                f"Hover over copper to read the {self.quantity[0]}."))
 
         # Alpha-blended, no depth test: planes are added bottom-up so upper
         # layers draw over lower ones, and copper-free cells stay see-through.
@@ -370,7 +386,7 @@ class Rail3DView(QWidget):
                     self.cursor_label.hide()
                 else:
                     lid, v, _x, _y = hit
-                    self.cursor_label.setText(f"{self.layer_names.get(lid, lid)}  {v:.4f} V")
+                    self.cursor_label.setText(f"{self.layer_names.get(lid, lid)}  {self.fmt(v)}")
                     self.cursor_label.adjustSize()
                     self.cursor_label.move(QPoint(int(pos.x()) + 14, int(pos.y()) - 26))
                     self.cursor_label.show()

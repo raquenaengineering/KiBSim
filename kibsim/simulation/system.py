@@ -192,6 +192,11 @@ class SystemSimulator:
         self.board = board
         self.debug = debug
         self.log_callback = log_callback
+        # Electro-thermal runs solve the same nets several times: keep their meshes, and let
+        # the caller rescale each mesh's conductances (copper resistance at temperature).
+        self.cache_meshes = False
+        self._mesh_cache = {}
+        self.mesh_hook: Optional[Callable[[str, Mesh], None]] = None
 
     def log(self, msg: str):
         if self.log_callback:
@@ -468,6 +473,21 @@ class SystemSimulator:
 
     def _mesh_net(self, net, extractor, stackup, grid_size_mm, result):
         """Geometry, coarse-grid check and mesh of one net: (mesh, timings), or None."""
+        key = (net, grid_size_mm)
+        if self.cache_meshes and key in self._mesh_cache:
+            mesh = self._mesh_cache[key]
+            if self.mesh_hook is not None:
+                self.mesh_hook(net, mesh)
+            return mesh, {"mesh (reused)": 0.0}
+        meshed = self._build_mesh(net, extractor, stackup, grid_size_mm, result)
+        if meshed is not None:
+            if self.cache_meshes:
+                self._mesh_cache[key] = meshed[0]
+            if self.mesh_hook is not None:
+                self.mesh_hook(net, meshed[0])
+        return meshed
+
+    def _build_mesh(self, net, extractor, stackup, grid_size_mm, result):
         timings = {}
         t = time.perf_counter()
         geo = extractor.get_net_geometry(net)

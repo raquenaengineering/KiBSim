@@ -151,6 +151,28 @@ class Mesh:
         """Add a single edge (vias, through-hole pads)."""
         self.add_edges([u], [v], g)
 
+    def edge_arrays(self):
+        """(u, v, g) of every edge, as added (each block stores [u, v, u, v] / [g, g, -g, -g])."""
+        us, vs, gs = [], [], []
+        for r, d in zip(self._rows, self._data):
+            n = len(r) // 4
+            us.append(r[:n])
+            vs.append(r[n:2 * n])
+            gs.append(d[:n])
+        if not us:
+            return np.empty(0, np.int64), np.empty(0, np.int64), np.empty(0)
+        return np.concatenate(us), np.concatenate(vs), np.concatenate(gs)
+
+    def scale_edges(self, factor):
+        """Multiply every edge's conductance by factor(u, v) (arrays), always from the
+        original values (e.g. copper resistance at each edge's temperature)."""
+        if getattr(self, "_data0", None) is None:
+            self._data0 = [d.copy() for d in self._data]
+        for k, (r, d0) in enumerate(zip(self._rows, self._data0)):
+            n = len(r) // 4
+            g = d0[:n] * factor(r[:n], r[n:2 * n])
+            self._data[k] = np.concatenate([g, g, -g, -g])
+
     @staticmethod
     def _joined(blocks, dtype):
         return np.concatenate(blocks) if blocks else np.empty(0, dtype=dtype)

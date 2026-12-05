@@ -98,3 +98,17 @@ def merge_with_api(api_stack, file_stack):
             k += 1
         out.append(e)
     return out
+
+
+def parse_copper_finish(text) -> str:
+    """The copper finish of Board Setup (e.g. "ENIG", "HAL lead-free", "None"), "" if not set."""
+    m = re.search(r'\(copper_finish\s+"([^"]*)"\)', text)
+    return m.group(1) if m else ""
+
+
+def read_copper_finish(path) -> str:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return parse_copper_finish(f.read())
+    except OSError:
+        return ""
