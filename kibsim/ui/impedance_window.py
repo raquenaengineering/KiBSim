@@ -25,6 +25,7 @@ from kibsim.core.config_manager import load_sections, save_sections
 from kibsim.impedance.board_check import Cancelled, ImpedanceChecker, extract_layout, pair_partner
 from kibsim.kicad.board_identity import board_identity
 from kibsim.ui.main_window import LOG_COLOURS, log_level, window_title
+from kibsim.ui.results_io import ResultsFileMixin
 from kibsim.ui.results_view import OUTLINE_COLOR, SILK_COLOR, outline_xy, silk_xy
 
 CONFIG_SUFFIX = ".kibsim.json"
@@ -92,8 +93,9 @@ class CheckWorker(QThread):
             self.failed.emit(traceback.format_exc())
 
 
-class ImpedanceWindow(QMainWindow):
+class ImpedanceWindow(ResultsFileMixin, QMainWindow):
     TAB_NETS, TAB_RESULTS, TAB_LOG = 0, 1, 2
+    RESULT_KIND = "impedance"
     closed = Signal()
     _log_signal = Signal(str)
 
@@ -253,6 +255,7 @@ class ImpedanceWindow(QMainWindow):
         self.btn_close = QPushButton("Close")
         for b in (self.btn_run, self.btn_stop, self.btn_close):
             btns.addWidget(b)
+        self.add_results_buttons(btns, 0)
         main.addLayout(btns)
 
         self.btn_pairs.clicked.connect(self.select_pairs)
@@ -515,6 +518,7 @@ class ImpedanceWindow(QMainWindow):
         if not self.reload_board() or not self.stack:
             return
         self.save_settings()
+        self.capture_run_inputs()
         self._set_busy(True)
         self._run_layout = self.layout_data
         self._worker = CheckWorker(self.layout_data, self.stack, nets, self.effective_targets(nets),
@@ -534,6 +538,7 @@ class ImpedanceWindow(QMainWindow):
         self.btn_run.setEnabled(not busy)
         self.btn_stop.setEnabled(busy)
         self.btn_reload.setEnabled(not busy)
+        self.set_results_buttons_busy(busy)
 
     def _on_failed(self, tb):
         self.log(f"ERROR: The impedance check failed:\n{tb}")
@@ -544,8 +549,46 @@ class ImpedanceWindow(QMainWindow):
         self.log(f"Done in {result.elapsed_s:.1f} s ({result.solved} new cross-sections solved).")
         for w in result.warnings:
             self.log(f"WARNING: {w}")
+        self._loaded_header = ""
         self._show_results()
         self.tabs.setCurrentIndex(self.TAB_RESULTS)
+        # kept as kibsim-results/last_impedance.kibsimres: the result and the board as read for it (map)
+        self.record_run_result({"result": result, "layout": self._result_layout})
+
+    # -- results files (ui.results_io) ----------------------------------------------
+
+    def results_project_dir(self):
+        path = self.config_path()
+        return path.parent if path is not None else None
+
+    def results_project_name(self):
+        if self.project is not None and getattr(self.project, "name", None):
+            return self.project.name
+        return os.path.splitext(os.path.basename(self.board_identity))[0] if self.board_identity else ""
+
+    def settings_snapshot(self):
+        return {"impedance": self.impedance_settings()["impedance"]}
+
+    def compared_sections(self):
+        return ["impedance"]
+
+    def result_summary(self, payload):
+        res = payload.get("result")
+        return {"elapsed_s": getattr(res, "elapsed_s", None), "nets": len(getattr(res, "nets", []) or [])}
+
+    def restore_settings(self, snapshot):
+        self.apply_settings({"impedance": snapshot.get("impedance", {})})
+        if self.layout_data is not None:
+            self._populate_nets()
+        self.lbl_saved.refresh()
+
+    def display_saved(self, payload, header):
+        self.result = payload["result"]
+        self._result_layout = payload.get("layout")
+        self._loaded_header = header
+        self._show_results()
+        self.tabs.setCurrentIndex(self.TAB_RESULTS)
+        self.statusBar().showMessage(f"Loaded results: {self.loaded_from.name if self.loaded_from else ''}", 6000)
 
     # -- results ----------------------------------------------------------------
 
@@ -606,7 +649,8 @@ class ImpedanceWindow(QMainWindow):
                f"of target, {noref:.1f} mm without reference plane.")
         if failing:
             txt += "  Nets to look at: " + ", ".join(failing[:12]) + (" ..." if len(failing) > 12 else "")
-        self.lbl_summary.setText(txt)
+        header = getattr(self, "_loaded_header", "")
+        self.lbl_summary.setText(f"{header}\n\n{txt}" if header else txt)
 
         layers = sorted({s.layer for _nc, s in rows}, key=lambda l: list(self.result.layer_names).index(l)
                         if l in self.result.layer_names else 999)

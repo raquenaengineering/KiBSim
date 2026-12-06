@@ -170,6 +170,7 @@ def _num(text):
 class ThermalWindow(MainWindow):
     TAB_CONFIG, TAB_THERMAL, TAB_RESULTS, TAB_LOG = 0, 1, 2, 3
     SHOWS_THERMAL = True
+    RESULT_KIND = "thermal"
 
     def __init__(self, board_adapter, project=None, parent=None):
         super().__init__(board_adapter, project=project, parent=parent)

@@ -192,6 +192,26 @@ Before a run, missing heat sources are listed in a dialog: **Edit components** (
 
 Settings and the component table are saved with the power tree (*Save Config*) in the `"thermal"` section of `<project>.kibsim.json`.
 
+## 💾 Saved results
+
+To look at a result again without simulating, every simulation window (DC Drop, Electro-thermal, Trace Impedance) has **Save Results…** and **Load Results…**.
+
+- **The last run is always kept.** Each finished run is written to `<project dir>/kibsim-results/last_<kind>.kibsimres` (`last_dc`, `last_thermal`, `last_impedance`). The next finished run of the same kind overwrites it. A failed or stopped run leaves the previous file in place.
+- **Other results only when saved:** *Save Results…* writes the results shown to a file you name (default `<project>_<kind>_<date>_<time>.kibsimres` in `kibsim-results/`). Those files are never overwritten automatically.
+- **Loading** shows the results exactly as after the run: maps, 3D view, tables, limits and warnings. A header above the results says they're loaded and when they were simulated. It also warns when:
+  - the results belong to another board;
+  - the board has changed since the run (the saved `.kicad_pcb` differs);
+  - the current settings differ from the ones of the run. The differences are listed, e.g. `thermal.components[HS201].theta_sa: run 5.0, now 1.5`, and *Restore the saved settings* puts the run's settings back into the window (the config file is not saved until you save it).
+- A file holds results of one simulation type, and the other windows refuse it.
+
+A `.kibsimres` file is a zip archive containing:
+- `meta.json`, readable in any editor: the simulation type, KiBSim version, dates, the board and its fingerprint, and the settings used;
+- the result data.
+
+Loading accepts only KiBSim's own data types, numpy arrays and shapely geometry, and refuses anything else. A file saved by an incompatible KiBSim version gives a message to run the simulation again.
+
+Results files can be large and can be regenerated, so `*.kibsimres` and `kibsim-results/` are in `.gitignore`.
+
 ## 🧰 Troubleshooting
 
 ### Clicking the KiBSim button does nothing
@@ -235,7 +255,7 @@ resources/             Plugin icons (24/48 px) referenced by plugin.json
 tools/                 Dev scripts (make_icon.py regenerates the icons)
 kibsim/
   app.py               KiCad IPC connection + app bootstrap
-  core/                Domain models and config persistence (pure Python)
+  core/                Domain models, config persistence, saved results (pure Python)
   kicad/               Board access via kipy: net discovery, geometry extraction
   simulation/          Mesh generation, sparse DC solver, multi-rail power-tree solve
   impedance/           2D field solver, cross-sections from the stackup, board impedance check

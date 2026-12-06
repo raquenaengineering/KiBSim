@@ -99,6 +99,16 @@ def load_config(filepath: str) -> List[PowerRail]:
     return rails
 
 
+def rails_to_dicts(rails: List[PowerRail]) -> list:
+    """The power tree as written to the config file's "rails" list."""
+    return [_rail_to_dict(rail) for rail in rails]
+
+
+def rails_from_dicts(items) -> List[PowerRail]:
+    """The power tree from a config "rails" list (e.g. the settings saved with a result)."""
+    return [_dict_to_rail(d) for d in items or []]
+
+
 def load_sections(filepath: str) -> dict:
     """Settings sections of the individual simulations (e.g. "dc"), {} if none.
 

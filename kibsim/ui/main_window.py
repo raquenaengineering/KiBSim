@@ -19,6 +19,7 @@ from kibsim.simulation.process import run_simulation
 from kibsim.simulation.system import PowerTreeCycleError, format_load_report, format_timings
 from kibsim.ui.power_tree_panel import PowerTreePanel
 from kibsim.ui.results_view import RAIL_TAB_COLOR, RailResultsWidget, highlight_active_tab
+from kibsim.ui.results_io import ResultsFileMixin
 from kibsim.kicad.board_identity import BoardMismatchError, board_identity
 from kibsim.version import get_full_version, get_window_title
 
@@ -191,10 +192,11 @@ class ThermalSetupError(RuntimeError):
     """The electro-thermal part of a run could not be set up or solved."""
 
 
-class MainWindow(QMainWindow):
+class MainWindow(ResultsFileMixin, QMainWindow):
     """The DC Drop simulation window (opened from the start window, see ui.start_window)."""
     TAB_CONFIG, TAB_RESULTS, TAB_LOG = 0, 1, 2
     SHOWS_THERMAL = False      # the Electro-thermal window shows temperatures, not the DC part
+    RESULT_KIND = "dc"         # results files (see ui.results_io)
     thermal_info = None        # set after an advanced (electro-thermal) DC run
     closed = Signal()   # emitted once the window has really closed
 
@@ -358,6 +360,7 @@ class MainWindow(QMainWindow):
         btns.addWidget(self.btn_run)
         btns.addWidget(self.btn_stop)
         btns.addWidget(self.btn_close)
+        self.add_results_buttons(btns, 0)
         main.addLayout(btns)
 
         self.spin_grid_size.valueChanged.connect(self._update_estimate)
@@ -530,6 +533,7 @@ class MainWindow(QMainWindow):
         self.btn_run.setEnabled(not busy)
         self.btn_stop.setEnabled(busy)
         self.power_tree.setEnabled(not busy)  # rails must not change mid-solve
+        self.set_results_buttons_busy(busy)
         if busy:
             self._run_clock.start()
             self._run_ticker.start()
@@ -555,6 +559,7 @@ class MainWindow(QMainWindow):
         target = self._run_target()
         if target is False:       # refused (a message was shown)
             return
+        self.capture_run_inputs()
         self.tabs.setCurrentIndex(self.TAB_LOG)
         self.log(f"--- Starting System Simulation ({len(rails)} rails) ---")
         self._set_busy(True)
@@ -617,22 +622,11 @@ class MainWindow(QMainWindow):
         self.log(f"--- Simulation stopped by the user after {secs:.2f} s ---")
 
     def _on_sim_succeeded(self, result):
-        # Advanced electro-thermal DC: the result carries the temperatures; this window shows its DC part
-        self.thermal_info = None
-        if not self.SHOWS_THERMAL and hasattr(result, "temperature") and hasattr(result, "dc"):
-            self.thermal_info = result
-            result.dc.elapsed_s = result.elapsed_s
-            result = result.dc
-        self.system_result = result
         self._run_ticker.stop()
         self.lbl_timing.setText(f"Simulation {result.elapsed_s:.2f} s | rendering plots...")
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        t = time.perf_counter()
-        try:
-            self._update_results_ui()
-        finally:
-            QApplication.restoreOverrideCursor()
-        plot_s = time.perf_counter() - t
+        payload = result
+        plot_s = self._show_result(result)
+        result = self.system_result
         total_s = self._run_clock.elapsed() / 1000.0
         summary = f"Simulation {result.elapsed_s:.2f} s | plots (1st rail) {plot_s:.2f} s | total {total_s:.2f} s"
         self.lbl_timing.setText(summary)
@@ -642,6 +636,66 @@ class MainWindow(QMainWindow):
         if result.rails:
             self.calibration = Calibration.from_run(result, self._run_grid_mm, total_s, plot_s)
             self._update_estimate()
+        self.record_run_result(payload)      # kept as kibsim-results/last_<kind>.kibsimres
+
+    def _show_result(self, result, header=""):
+        """Show a result (a run's, or a loaded one with its header). Returns the plotting time (s)."""
+        # Advanced electro-thermal DC: the result carries the temperatures; this window shows its DC part
+        self.thermal_info = None
+        if not self.SHOWS_THERMAL and hasattr(result, "temperature") and hasattr(result, "dc"):
+            self.thermal_info = result
+            result.dc.elapsed_s = result.elapsed_s
+            result = result.dc
+        self.system_result = result
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        t = time.perf_counter()
+        try:
+            self._update_results_ui()
+        finally:
+            QApplication.restoreOverrideCursor()
+        if header:
+            self.result_text.setPlainText(header + "\n\n" + self.result_text.toPlainText())
+        return time.perf_counter() - t
+
+    # -- results files (ui.results_io) ----------------------------------------
+
+    def results_project_dir(self):
+        path = self.config_file_path()
+        return path.parent if path is not None else None
+
+    def results_project_name(self):
+        p = self.project
+        if p is not None and getattr(p, "name", None):
+            return p.name
+        return os.path.splitext(os.path.basename(self.board_identity))[0] if self.board_identity else ""
+
+    def settings_snapshot(self):
+        """The inputs of a run: power tree, mesh grid, this window's settings (with the advanced
+        option, also the Electro-thermal section of the config file it uses)."""
+        from kibsim.core.config_manager import rails_to_dicts
+        snap = {"rails": rails_to_dicts(self.power_tree.rails), "grid_mm": self.spin_grid_size.value()}
+        snap.update(self.dc_settings())
+        if not self.SHOWS_THERMAL and self.chk_electrothermal.isChecked():
+            snap["thermal"] = self._saved_thermal_section() or {}
+        return snap
+
+    def compared_sections(self):
+        """The inputs that change the results (the colour scale and overlays are display only)."""
+        return ["rails", "grid_mm", "thermal"]
+
+    def restore_settings(self, snapshot):
+        from kibsim.core.config_manager import rails_from_dicts
+        if "rails" in snapshot:
+            self.power_tree.rails = rails_from_dicts(snapshot["rails"])
+            self.power_tree._populate_rail_list(0)
+        if "grid_mm" in snapshot:
+            self.spin_grid_size.setValue(float(snapshot["grid_mm"]))
+        self.apply_settings(snapshot)
+        self.lbl_saved.refresh()
+
+    def display_saved(self, payload, header):
+        self._show_result(payload, header)
+        self.lbl_timing.setText(f"Loaded results: {self.loaded_from.name if self.loaded_from else ''}")
 
     def _update_estimate(self):
         """Expected run time at the current Mesh Resolution, from the last completed run."""
@@ -696,7 +750,8 @@ class MainWindow(QMainWindow):
         auto = self.chk_scale_auto.isChecked()
         self.spin_scale_pct.setEnabled(not auto)
         for view in self.rail_views:
-            view.set_scale(self.spin_scale_pct.value(), auto)
+            if hasattr(view, "set_scale"):          # the Electro-thermal window's temperature view has none
+                view.set_scale(self.spin_scale_pct.value(), auto)
 
     def _on_overlay_changed(self, *_args):
         """Show / hide the silkscreen and solder mask on the views built so far (new views pick

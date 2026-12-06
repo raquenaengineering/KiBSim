@@ -1,4 +1,4 @@
-"""Generate the KiBSim toolbar icon: Z-shaped trace, round pads, heat-map colouring.
+"""Generate the KiBSim toolbar icon: N-shaped trace, round pads, heat-map colouring.
 
 Geometry is defined on a 24x24 grid and rendered natively at each size, so the
 small icon stays crisp. Writes resources/kibsim-24.png and kibsim-48.png
@@ -23,8 +23,8 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPai
 app = QGuiApplication([])
 
 # --- design (24-unit grid) --------------------------------------------------
-PAD_A, PAD_B = (5.3, 5.3), (18.7, 18.7)          # start (top-left), end (bottom-right)
-Z_PATH = [PAD_A, (18.7, 5.3), (5.3, 18.7), PAD_B]  # top bar, 45deg diagonal, bottom bar
+PAD_A, PAD_B = (5.3, 18.7), (18.7, 5.3)          # start (bottom-left), end (top-right)
+N_PATH = [PAD_A, (5.3, 5.3), (18.7, 18.7), PAD_B]  # left bar, 45deg diagonal, right bar (an N)
 TRACE_W = 4.2       # trace width
 PAD_R = 3.9         # pad radius; pad + outline ends 0.4 units from the edge
 HOLE_R = 1.4        # drill hole radius
@@ -70,8 +70,8 @@ def render(size):
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.scale(size / 24.0, size / 24.0)
 
-    path = QPainterPath(QPointF(*Z_PATH[0]))
-    for pt in Z_PATH[1:]:
+    path = QPainterPath(QPointF(*N_PATH[0]))
+    for pt in N_PATH[1:]:
         path.lineTo(QPointF(*pt))
 
     def disc(center, r, color):
@@ -88,7 +88,7 @@ def render(size):
     disc(PAD_B, PAD_R + OUTLINE, OUTLINE_COLOR)
 
     # 2. heat-map trace: short round-capped segments blend into a smooth gradient
-    pts = sample_path(Z_PATH)
+    pts = sample_path(N_PATH)
     for (a, ta), (b, _tb) in zip(pts, pts[1:]):
         p.setPen(QPen(heat(ta), TRACE_W, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(*a), QPointF(*b))
