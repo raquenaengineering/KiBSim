@@ -160,9 +160,13 @@ Board and component temperatures from the copper's I²R losses and the component
 **The board model** (2.5D finite volumes, one node per grid cell per copper layer, *Thermal grid* 0.5 mm by default):
 - conduction through **all copper of every net** (planes and pours spread the heat even when they carry no current), the dielectric (FR4 ≈ 0.8 W/m·K in-plane, 0.3 through) and the **plated barrels** of vias and through-hole pads;
 - cooling of both faces by **convection** (presets: still air horizontal / vertical, forced air; or your own h) and **radiation**, with the emissivity of the **solder mask** (0.9) where the board is covered and of the **copper finish** where the mask is open (ENIG ≈ 0.05, HASL ≈ 0.12, bare/OSP ≈ 0.1, from Board Setup); the mask's own small thermal resistance is included.
+- **Solder-mask openings as KiCad makes them** (the same in the model and in the display's mask overlay): pads whose padstack includes the mask layer (a copper-only pad stays covered, a mask-only pad is an opening), grown by their mask margin (the pad's own, else the board's pad-to-mask clearance), mask graphics on the board and in footprints, and vias that are not tented (the board's tenting, or the via's own setting). The mask's **thickness** comes from the board stackup (enter your fab's value **over copper**; KiCad's default is 10 µm), its conductivity is *Solder mask k* (0.25 W/m·K, LPI mask) in the Thermal tab.
 
 **Components** (JEDEC two-resistor model): the power goes into a junction joined to the board under its pads by **θJB** and to the air by **θJC** plus the case-to-air path (the body's convection and radiation, or a heatsink's **θCS + θSA**). This gives the **junction temperature**. Without θJB the power goes straight into the pads (board temperature right, no junction temperature). Use θJB and θJC from the datasheet's thermal table, **not θJA**: it was measured on a test board, which is already being simulated.
-- Role **heatsink**: a heatsink footprint soldered or screwed to the board; no power, θSA from its pads to the air.
+- Role **heatsink**: a heatsink footprint, no power, one node at a single temperature (a solid aluminium block), joined to the air by its **θSA** (datasheet, e.g. ~1–2 K/W for a finned 100 × 100 mm block in still air):
+  - **pressed on the board** (paste or adhesive): a heatsink footprint **without pads** touches the board over its outline on its own side – its **courtyard** (F/B.CrtYd) if it has one, else the outline of its graphics – clipped to the board. Outlines drawn **inside the courtyard are holes** in the contact face (e.g. 1 mm around through-hole pads the block must not touch; an outline inside a hole is contact again). Per cell, in series: the **solder mask** where it covers the board (stackup thickness / *Solder mask k*), then the interface: its **θCS** (K/W over the whole contact area) if given, else the *Heatsink paste* layer (50 µm at 1 W/m·K by default). The covered part of the face loses its air cooling. The results give the heatsink's temperature, the heat it removes, the contact area, θCS used, how much of it is under mask and the board-to-heatsink resistance; its contact area is outlined (dashed cyan) on the map of that side;
+  - **soldered pads** join it to the board too (*heatsink contact* 0.1 K/W per pad); with pads, draw its courtyard as the contact face to have both;
+  - **warnings** when the contact area touches exposed copper of several nets (they would be shorted through the heatsink: use an insulating interface or keep the contact face off them) or through-hole pads (their soldered leads stick out: the heatsink cannot sit flat there – draw the real contact face as the courtyard). The model still assumes full contact.
 - Role **fixed**: pads held at a temperature (cold plate, chassis).
 
 **Footprint fields** (read from the board; the Thermal tab overrides them per value): `Thermal_P` (W), `Thermal_RthJB`, `Thermal_RthJC`, `Thermal_RthCS`, `Thermal_RthSA` (K/W), `Thermal_Role` (`component` / `heatsink` / `fixed`), `Thermal_T` (°C, for `fixed`), `Thermal_TjMax` (°C). Units in the text are ignored ("1.2 W", "35 K/W").
@@ -187,6 +191,35 @@ Before a run, missing heat sources are listed in a dialog: **Edit components** (
 **Checked against analytic results:** uniform heating with convection (exact), with radiation (to 0.05 K), a heated copper strip with fixed ends (parabola, within 3 %), the drop through the dielectric (1 %), a via barrel (0.5 %), and the junction/heatsink models. Limits: steady state only; air flow as one coefficient per face; component bodies as a single case-to-air path; the board edges do not cool.
 
 Settings and the component table are saved with the power tree (*Save Config*) in the `"thermal"` section of `<project>.kibsim.json`.
+
+## 🧰 Troubleshooting
+
+### Clicking the KiBSim button does nothing
+
+KiCad 10 sometimes does not launch IPC plugins at all: no window, no error, and other IPC plugins
+fail the same way. It has been seen after restarting KiCad, and when the **schematic editor is opened
+before the PCB editor** in a project; opening the PCB editor first, or reopening the project, makes
+the button work again. This is on KiCad's side: KiBSim never gets to run.
+
+To tell which case you have, look at **`%TEMP%\kibsim_starts.log`** (e.g.
+`C:\Users\<you>\AppData\Local\Temp\kibsim_starts.log`). KiBSim adds one line per start, first
+thing, before anything else is loaded, and one per outcome; the file keeps the last 500 lines:
+
+```
+2026-12-06 10:15:02  pid 18244   start      KiBSim 0.5.1, KiCad button, Python 3.11.9 (...\pythonw.exe)
+2026-12-06 10:15:04  pid 18244   connected  board test_mosfet.kicad_pcb, project test_mosfet
+```
+
+| What the log shows after your click | Meaning | What to do |
+|---|---|---|
+| No new `start` line | KiCad did not launch the plugin | Open the PCB editor first (close the schematic editor, or reopen the project), or use `Start_KiBSim.bat`. Also look at the warning icon at the bottom right of the PCB editor: since KiCad 10.0.1 it shows plugin output and launch errors |
+| `start`, then `no board` | KiBSim ran but found no board | Open the board in the PCB editor of the **first** KiCad instance started (only that one serves the API on Windows) and press Retry |
+| `start`, then `failed` | KiBSim stopped with an error | The line names the error; the detailed log of the last run is `%TEMP%\kibsim_entry.log` (rewritten on every start) |
+
+`Start_KiBSim.bat` in the plugin folder starts KiBSim without the button (its lines say `manual`).
+It uses the Python environment KiCad made for the plugin, so the button must have worked once on that
+computer. If the environment itself is broken, right-click the KiBSim action in KiCad's
+**Preferences → Plugins** and choose **Recreate Plugin Environment**.
 
 ## 🛠️ Technical Overview (For Developers)
 

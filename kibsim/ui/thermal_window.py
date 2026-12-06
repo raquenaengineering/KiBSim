@@ -48,6 +48,7 @@ LOAD_CHOICES = [("default", None), ("yes", True), ("no", False)]
 
 
 HEAT_MARKER_COLOUR = (255, 255, 255)
+HEATSINK_COLOUR = (0, 229, 255)          # contact area of a heatsink pressed on the board: dashed cyan
 MISSING_MARKER_COLOUR = (255, 0, 255)
 
 
@@ -82,6 +83,32 @@ def add_component_markers(plot_widget, result, layer):
     return items
 
 
+def add_heatsink_outlines(plot_widget, result, layer):
+    """Dashed outline and label ('HS1 61.2 °C, removes 3.10 W') of each heatsink pressed on the board,
+    on the map of the copper layer it touches. Returns the items added."""
+    import pyqtgraph as pg
+    from PySide6.QtCore import Qt as _Qt
+    items = []
+    for hs in getattr(result, "heatsinks", None) or []:
+        if hs.get("layer") != layer:
+            continue
+        pen = pg.mkPen(HEATSINK_COLOUR, width=2, style=_Qt.PenStyle.DashLine)
+        for ring in hs.get("rings", []):
+            line = pg.PlotDataItem(ring[:, 0], ring[:, 1], pen=pen)
+            line.setZValue(19)
+            plot_widget.addItem(line)
+            items.append(line)
+        if hs.get("rings"):
+            r0 = hs["rings"][0]
+            label = pg.TextItem(f"{hs['ref']} {hs['t']:.1f} °C, removes {hs['removed_w']:.2f} W",
+                                color=HEATSINK_COLOUR, anchor=(0, 0))
+            label.setPos(float(r0[:, 0].min()), float(r0[:, 1].min()))
+            label.setZValue(21)
+            plot_widget.addItem(label)
+            items.append(label)
+    return items
+
+
 class TemperatureView(QTabWidget):
     """'3D View' plus one temperature map per copper layer (blue ambient ... red hottest)."""
 
@@ -113,6 +140,7 @@ class TemperatureView(QTabWidget):
             self.addTab(plot, names[lid])
             self.markers = getattr(self, "markers", [])
             self.markers.extend(add_component_markers(plot.plot, result, lid))
+            self.markers.extend(add_heatsink_outlines(plot.plot, result, lid))
 
     def set_overlay_visible(self, silk=True, mask=True):
         for view in [self.view_3d] + self.layer_plots:
@@ -210,6 +238,14 @@ class ThermalWindow(MainWindow):
         self.spin_k_xy = self._spin(0.01, 50, d.k_dielectric_xy, decimals=2, step=0.1, suffix=" W/mK")
         self.spin_k_z = self._spin(0.01, 50, d.k_dielectric_z, decimals=2, step=0.1, suffix=" W/mK")
         self.spin_grid_th = self._spin(0.05, 5, d.grid_mm, decimals=2, step=0.1, suffix=" mm")
+        self.spin_k_mask = self._spin(0.01, 10, d.k_mask, decimals=2, step=0.05, suffix=" W/mK")
+        self.spin_k_mask.setToolTip("Solder mask conductivity (LPI mask ~0.2-0.3 W/mK). Its thickness comes from "
+                                    "the board stackup: enter your fab's value over copper there.")
+        self.spin_paste_um = self._spin(1, 2000, d.paste_thickness_mm * 1000, decimals=0, step=10, suffix=" µm")
+        self.spin_k_paste = self._spin(0.01, 50, d.k_paste, decimals=2, step=0.1, suffix=" W/mK")
+        for w in (self.spin_paste_um, self.spin_k_paste):
+            w.setToolTip("Thermal paste / adhesive between the board and a heatsink pressed on it, used when the "
+                         "heatsink's θCS is empty (θCS, if given, is the whole interface in K/W).")
         self.chk_coupling = QCheckBox("Copper resistance follows the temperature (iterate with DC)")
         self.chk_coupling.setChecked(d.coupling)
         self.chk_loads = QCheckBox("All loads dissipate V × I in their footprint (default: none)")
@@ -219,6 +255,11 @@ class ThermalWindow(MainWindow):
         self.chk_loads.setChecked(d.loads_dissipate_default)
         g.addRow("Dielectric k, in-plane:", self.spin_k_xy)
         g.addRow("Dielectric k, through:", self.spin_k_z)
+        g.addRow("Solder mask k:", self.spin_k_mask)
+        paste = QHBoxLayout()
+        paste.addWidget(self.spin_paste_um)
+        paste.addWidget(self.spin_k_paste)
+        g.addRow("Heatsink paste (θCS empty):", paste)
         g.addRow("Thermal grid:", self.spin_grid_th)
         g.addRow(self.chk_coupling)
         g.addRow(self.chk_loads)
@@ -369,6 +410,8 @@ class ThermalWindow(MainWindow):
             h_conv_bottom=self.spin_h_bottom.value(), eps_mask=self.spin_eps_mask.value(),
             eps_copper=None if self.chk_eps_auto.isChecked() else self.spin_eps_cu.value(),
             k_dielectric_xy=self.spin_k_xy.value(), k_dielectric_z=self.spin_k_z.value(),
+            k_mask=self.spin_k_mask.value(), paste_thickness_mm=self.spin_paste_um.value() / 1000.0,
+            k_paste=self.spin_k_paste.value(),
             grid_mm=self.spin_grid_th.value(), coupling=self.chk_coupling.isChecked(),
             loads_dissipate_default=self.chk_loads.isChecked())
 
@@ -398,6 +441,9 @@ class ThermalWindow(MainWindow):
             self.spin_eps_cu.setValue(s.eps_copper)
         self.spin_k_xy.setValue(s.k_dielectric_xy)
         self.spin_k_z.setValue(s.k_dielectric_z)
+        self.spin_k_mask.setValue(s.k_mask)
+        self.spin_paste_um.setValue(s.paste_thickness_mm * 1000.0)
+        self.spin_k_paste.setValue(s.k_paste)
         self.spin_grid_th.setValue(s.grid_mm)
         self.chk_coupling.setChecked(s.coupling)
         self.chk_loads.setChecked(s.loads_dissipate_default)

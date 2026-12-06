@@ -1,0 +1,101 @@
+{
+  "version": "1.0",
+  "rails": [
+    {
+      "net_name": "+24V",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND",
+      "sources": [
+        {
+          "ref_des": "J1",
+          "pad_names": [
+            "2"
+          ],
+          "return_pad_names": [
+            "1"
+          ]
+        }
+      ],
+      "loads": [
+        {
+          "ref_des": "J2",
+          "total_current": 20.0,
+          "pad_names": [
+            "1"
+          ],
+          "distribution_mode": "UNIFORM",
+          "return_pad_names": [
+            "2"
+          ],
+          "return_net": "LOAD_N"
+        }
+      ],
+      "child_regulators": [],
+      "series_elements": [
+        {
+          "name": "Q1",
+          "ref_des": "Q1",
+          "from_net": "LOAD_N",
+          "from_pads": [
+            "5"
+          ],
+          "to_net": "GND",
+          "to_pads": [
+            "1",
+            "2",
+            "3"
+          ],
+          "resistance_ohm": 0.0012,
+          "temp_coeff": 0.005
+        }
+      ]
+    }
+  ],
+  "dc": {
+    "scale_range_pct": 5.0,
+    "scale_auto": false,
+    "electrothermal": false
+  },
+  "thermal": {
+    "settings": {
+      "ambient_c": 25.0,
+      "h_conv_top": 8.0,
+      "h_conv_bottom": 4.0,
+      "eps_mask": 0.9,
+      "eps_copper": null,
+      "k_dielectric_xy": 0.8,
+      "k_dielectric_z": 0.3,
+      "k_mask": 0.25,
+      "grid_mm": 0.5,
+      "plating_mm": 0.025,
+      "coupling": true,
+      "max_coupling_iterations": 8,
+      "tolerance_c": 0.1,
+      "loads_dissipate_default": false,
+      "heatsink_contact_k_w": 0.1,
+      "paste_thickness_mm": 0.05,
+      "k_paste": 1.0
+    },
+    "cooling_preset": "Still air, board horizontal",
+    "components": [
+      {
+        "ref": "Q1",
+        "theta_jb": 2.2,
+        "tj_max": 150.0
+      },
+      {
+        "ref": "J1",
+        "power_w": 0.1
+      },
+      {
+        "ref": "J2",
+        "power_w": 0.1
+      },
+      {
+        "ref": "HS1",
+        "theta_sa": 1.5,
+        "role": "heatsink"
+      }
+    ]
+  }
+}

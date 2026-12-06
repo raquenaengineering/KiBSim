@@ -79,6 +79,10 @@ class ThermalSettings:
     # default existed used "loads_dissipate", on: that key is deliberately not read.)
     loads_dissipate_default: bool = False
     heatsink_contact_k_w: float = 0.1   # pads -> heatsink footprint (solder)
+    # A heatsink pressed on the board (footprint without pads, or beyond its pads): the layer
+    # between them when its theta_CS is not given - thermal paste / adhesive
+    paste_thickness_mm: float = 0.05
+    k_paste: float = 1.0                # W/mK
 
     def to_dict(self):
         return asdict(self)
@@ -124,6 +128,8 @@ class ThermalBoard:
     body_area_mm2: Dict[str, float] = field(default_factory=dict)
     finish: str = ""
     pad_nets: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)   # ref -> [(pad number, net)]
+    footprint_graphics: Dict[str, tuple] = field(default_factory=dict)  # ref -> (side, [(layer, polyline)])
+    exposed_pads: Dict[str, list] = field(default_factory=dict)         # side -> [kicad.mask.ExposedPad]
 
 
 @dataclass
@@ -162,6 +168,64 @@ class ComponentResult:
 
 def _copper_layers(stack):
     return [e["layer"] for e in stack if e["type"] == "copper"]
+
+
+# Courtyard layers (KiCad API ids): a heatsink footprint's courtyard is its contact face
+try:
+    from kipy.proto.board.board_types_pb2 import BoardLayer as _BL
+    COURTYARD = {"top": _BL.BL_F_CrtYd, "bottom": _BL.BL_B_CrtYd}
+except Exception:  # kipy unavailable (tests): KiCad 10 protobuf values
+    COURTYARD = {"top": 50, "bottom": 49}
+
+
+def even_odd_area(polylines):
+    """The area enclosed by outlines with even-odd nesting: an outline inside another is a hole,
+    one inside a hole is area again (board outlines with cut-outs, a heatsink's contact face with
+    holes). Several separate outlines give a MultiPolygon. None if no closed area."""
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize, unary_union
+    lines = [LineString(p) for p in polylines if len(p) >= 2]
+    if not lines:
+        return None
+    faces = list(polygonize(unary_union(lines)))
+    if not faces:
+        return None
+    shells = [Polygon(f.exterior) for f in faces]
+    keep = []
+    for i, f in enumerate(faces):
+        pt = f.representative_point()
+        if sum(1 for j, s in enumerate(shells) if j != i and s.contains(pt)) % 2 == 0:
+            keep.append(f)
+    if not keep:
+        return max(faces, key=lambda p: p.area)
+    return keep[0] if len(keep) == 1 else unary_union(keep)
+
+
+def contact_area(side, graphics, outline):
+    """Where a heatsink footprint touches the board: its courtyard on its side if it has one,
+    else the closed outlines of its graphics, else their convex hull; clipped to the board.
+    In the courtyard (drawn as the contact face), outlines inside it are holes (e.g. clearances
+    around through-hole pads), even-odd. The other graphics are merged as they are: nested
+    drawings there (a body outline in a fab outline) are not holes."""
+    from shapely.geometry import MultiPoint, Polygon
+    from shapely.ops import unary_union
+
+    def closed(pl):
+        return len(pl) >= 4 and np.allclose(pl[0], pl[-1])
+    court = [pl for layer, pl in graphics if layer == COURTYARD.get(side) and closed(pl)]
+    if court:
+        geom = even_odd_area(court)
+    else:
+        shapes = [Polygon(pl).buffer(0) for _l, pl in graphics if closed(pl)]
+        geom = unary_union(shapes) if shapes else None
+    if geom is None:
+        pts = [tuple(p) for _l, pl in graphics for p in pl]
+        if len(pts) < 3:
+            return None
+        geom = MultiPoint(pts).convex_hull
+    if outline is not None:
+        geom = geom.intersection(outline)
+    return None if geom.is_empty or geom.area <= 0 else geom
 
 
 def _mask_thickness(stack, side):
@@ -336,6 +400,9 @@ class ThermalModel:
         eps_cu = s.eps_copper if s.eps_copper is not None else finish_emissivity(self.board.finish)
         self.eps_copper_used = eps_cu
         self.surfaces = []      # (layer index, node ids, area fraction covered, eps open, t_mask, h_conv)
+        self.face = {}          # side -> (layer index, covered fraction grid, t_mask mm): heatsink contact
+        # fraction of each outer node's board area pressed against a heatsink (no air cooling there)
+        self.contact_frac = {"top": np.zeros_like(self.board_frac), "bottom": np.zeros_like(self.board_frac)}
         sides = [("top", 0, s.h_conv_top), ("bottom", len(self.layers) - 1, s.h_conv_bottom)]
         for side, k, h_conv in sides:
             lid = self.layers[k]
@@ -349,9 +416,10 @@ class ThermalModel:
             else:
                 opened, covered, t_mask = np.ones_like(cov_cu), np.zeros_like(cov_cu), 0.0
             eps_open = eps_cu * cov_cu + EPS_LAMINATE * (1 - cov_cu)
+            self.face[side] = (k, covered, t_mask)
             sel = self.inside
             self.surfaces.append((k, self.node_id[k][sel], covered[sel], eps_open[sel], t_mask, h_conv,
-                                  self.board_frac[sel]))
+                                  self.board_frac[sel], side))
 
     # -- components ---------------------------------------------------------
 
@@ -383,15 +451,19 @@ class ThermalModel:
         """Register one component (call before solve)."""
         nodes = self.pad_nodes(comp.ref)
         entry = {"comp": comp, "power": float(power_w or 0.0), "origin": origin, "nodes": nodes,
-                 "junction": None, "note": ""}
-        if not nodes:
-            entry["note"] = "no pads on the board's copper layers"
-        elif comp.role == "heatsink":
+                 "junction": None, "note": "", "contact": None}
+        if comp.role == "heatsink":
             if not comp.theta_sa:
                 entry["note"] = "heatsink without theta_SA: ignored"
             else:
-                entry["junction"] = self.n_board + self.extra_n
-                self.extra_n += 1
+                entry["contact"] = self._heatsink_contact(comp, has_pads=bool(nodes))
+                if not nodes and entry["contact"] is None:
+                    entry["note"] = "heatsink with no pads and no outline over the board: ignored"
+                else:
+                    entry["junction"] = self.n_board + self.extra_n
+                    self.extra_n += 1
+        elif not nodes:
+            entry["note"] = "no pads on the board's copper layers"
         elif comp.role == "fixed":
             if comp.fixed_c is None:
                 entry["note"] = "fixed temperature not given: ignored"
@@ -400,6 +472,39 @@ class ThermalModel:
             self.extra_n += 1
         self.components.append(entry)
         return entry
+
+    def _heatsink_contact(self, comp, has_pads):
+        """A heatsink pressed on the board over an area: its footprint outline (courtyard, else its
+        graphics) on its side, clipped to the board. Used for a footprint without pads, or with pads
+        and a courtyard drawn as the contact face. Per contact cell, in series: the solder mask where
+        it covers the board (stackup thickness / k_mask), then the interface (theta_CS over the whole
+        area, else the default paste layer). The covered face loses its air cooling there."""
+        s = self.s
+        side, graphics = self.board.footprint_graphics.get(comp.ref, ("top", []))
+        if has_pads and not any(layer == COURTYARD.get(side) for layer, _pl in graphics):
+            return None
+        geom = contact_area(side, graphics, self.board.outline)
+        if geom is None:
+            return None
+        k, covered, t_mask = self.face[side]
+        cov = self._coverage(geom, sub=4)                       # area fraction of each cell
+        with np.errstate(divide="ignore", invalid="ignore"):
+            frac = np.clip(np.where(self.board_frac > 0, cov / self.board_frac, 0.0), 0.0, 1.0)
+        sel = (cov > 0) & self.inside
+        area = cov[sel] * (self.h * 1e-3) ** 2                  # m² in contact per node
+        total = float(area.sum())
+        if total <= 0:
+            return None
+        given = comp.theta_cs is not None and comp.theta_cs > 0
+        r_paste = comp.theta_cs * total if given else (s.paste_thickness_mm * 1e-3) / s.k_paste   # K m²/W
+        r_mask = (t_mask * 1e-3) / s.k_mask if t_mask else 0.0
+        c_mask = covered[sel]
+        g = area * (c_mask / (r_mask + r_paste) + (1.0 - c_mask) / r_paste)
+        self.contact_frac[side] = np.minimum(1.0, self.contact_frac[side] + frac)
+        return {"side": side, "layer": self.layers[k], "ids": self.node_id[k][sel], "g": g, "geom": geom,
+                "area_mm2": total * 1e6, "theta_cs": r_paste / total, "theta_cs_given": given,
+                "mask_fraction": float((c_mask * area).sum() / total), "t_mask_mm": t_mask or 0.0,
+                "theta_contact": 1.0 / float(g.sum())}
 
     def _body_to_air(self, ref):
         """K/W from a component's case top to the air: convection + radiation (eps 0.9) of its body."""
@@ -444,6 +549,17 @@ class ThermalModel:
         fixed = {}
         for e in self.components:
             comp, nodes, jn = e["comp"], e["nodes"], e["junction"]
+            if comp.role == "heatsink":
+                if jn is None:
+                    continue
+                if nodes:                                       # soldered pads
+                    g = 1.0 / (max(s.heatsink_contact_k_w, 1e-6) * len(nodes))
+                    self._stamp(rows, cols, vals, np.array(nodes), np.full(len(nodes), jn), g)
+                c = e.get("contact")
+                if c is not None:                               # pressed on the board over an area
+                    self._stamp(rows, cols, vals, c["ids"], np.full(len(c["ids"]), jn), c["g"])
+                amb[jn] += 1.0 / comp.theta_sa
+                continue
             if not nodes:
                 continue
             nodes_a = np.array(nodes)
@@ -451,13 +567,6 @@ class ThermalModel:
                 if comp.fixed_c is not None:
                     for nd in nodes:
                         fixed[nd] = comp.fixed_c
-                continue
-            if comp.role == "heatsink":
-                if jn is None:
-                    continue
-                g = 1.0 / (max(s.heatsink_contact_k_w, 1e-6) * len(nodes))
-                self._stamp(rows, cols, vals, nodes_a, np.full(len(nodes), jn), g)
-                amb[jn] += 1.0 / comp.theta_sa
                 continue
             if jn is None:
                 q[nodes_a] += e["power"] / len(nodes)
@@ -478,14 +587,16 @@ class ThermalModel:
         iterations = 0
         for iterations in range(1, max_iter + 1):
             g_surf = np.zeros(n)
-            for k, ids, covered, eps_open, t_mask, h_conv, frac in self.surfaces:
+            for k, ids, covered, eps_open, t_mask, h_conv, frac, side in self.surfaces:
+                frac = frac * (1.0 - self.contact_frac[side][self.inside])     # under a heatsink: no air
                 tk = T[ids] + KELVIN
                 tak = ta + KELVIN
                 hr = SIGMA * (tk ** 2 + tak ** 2) * (tk + tak)
                 h_cov = h_conv + s.eps_mask * hr
                 h_open = h_conv + eps_open * hr
                 r_mask = (t_mask * 1e-3) / s.k_mask if t_mask else 0.0
-                g_area = covered / (1.0 / h_cov + r_mask) + (1 - covered) * h_open
+                with np.errstate(divide="ignore"):               # h = 0 (no air): 1/h = inf -> 0 W/K
+                    g_area = covered / (1.0 / h_cov + r_mask) + (1 - covered) * h_open
                 np.add.at(g_surf, ids, g_area * frac * (self.h * 1e-3) ** 2)
             g_amb = g_surf + amb
             A = base + scipy.sparse.diags(g_amb)
@@ -566,8 +677,30 @@ class ThermalSolution:
             if comp.role == "heatsink" and e["junction"] is not None:
                 ts = float(self.T[e["junction"]])
                 r.note = r.note or f"heatsink at {ts:.1f} °C, removes {(ts - self.model.s.ambient_c) / comp.theta_sa:.2f} W"
+                c = e.get("contact")
+                if c is not None:
+                    s = self.model.s
+                    how = "given" if c["theta_cs_given"] else (f"paste {s.paste_thickness_mm * 1000:.0f} µm, "
+                                                              f"{s.k_paste:g} W/mK")
+                    r.note += (f"; contact {c['area_mm2']:.0f} mm² on the {c['side']}, θCS {c['theta_cs']:.3g} K/W "
+                               f"({how}), {100 * c['mask_fraction']:.0f} % under solder mask "
+                               f"({c['t_mask_mm'] * 1000:.0f} µm), board to heatsink {c['theta_contact']:.3g} K/W")
             res.append(r)
         return res
+
+    def heatsinks(self):
+        """[{ref, layer, rings, t, removed_w}] of the heatsinks pressed on the board (display)."""
+        out = []
+        for e in self.model.components:
+            c = e.get("contact")
+            if c is None or e["junction"] is None:
+                continue
+            ts = float(self.T[e["junction"]])
+            geoms = getattr(c["geom"], "geoms", [c["geom"]])
+            rings = [np.asarray(g.exterior.coords, float) for g in geoms if hasattr(g, "exterior")]
+            out.append({"ref": e["comp"].ref, "layer": c["layer"], "rings": rings, "t": ts,
+                        "removed_w": (ts - self.model.s.ambient_c) / e["comp"].theta_sa})
+        return out
 
     @property
     def t_max(self):

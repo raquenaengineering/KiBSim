@@ -13,7 +13,7 @@ from typing import Callable, List, Optional
 
 import numpy as np
 
-from kibsim.kicad.outline import polyline_points, shape_to_polylines
+from kibsim.kicad.outline import shape_to_polylines
 
 try:
     from kipy.proto.board.board_types_pb2 import BoardLayer
@@ -114,11 +114,8 @@ def extract_front_overlay(board, log: Optional[Callable[[str], None]] = None) ->
     texts = []
     try:                                                  # board graphics and text
         for sh in board.get_shapes():
-            layer = getattr(sh, "layer", None)
-            if layer == F_SILKS:
+            if getattr(sh, "layer", None) == F_SILKS:
                 ov.silk.extend(shape_to_polylines(sh))
-            elif layer == F_MASK:
-                ov.mask_openings.extend(p for p in shape_to_polylines(sh) if _closed(p))
         for t in board.get_text():
             if getattr(t, "layer", None) == F_SILKS:
                 tp = _text_protos(t)
@@ -127,16 +124,14 @@ def extract_front_overlay(board, log: Optional[Callable[[str], None]] = None) ->
     except Exception as e:
         if log:
             log(f"  Board graphics for the silkscreen unavailable: {e}")
-    mask_pads = []
-    try:                                                  # footprints: graphics, fields, pads
-        for fp in board.get_footprints():
+    footprints = []
+    try:                                                  # footprints: graphics, fields
+        footprints = list(board.get_footprints())
+        for fp in footprints:
             d = fp.definition
             for sh in getattr(d, "shapes", []):
-                layer = getattr(sh, "layer", None)
-                if layer == F_SILKS:
+                if getattr(sh, "layer", None) == F_SILKS:
                     ov.silk.extend(shape_to_polylines(sh))
-                elif layer == F_MASK:
-                    ov.mask_openings.extend(p for p in shape_to_polylines(sh) if _closed(p))
             seen = set()
             for item in [fp.reference_field, fp.value_field] + list(getattr(d, "texts", [])):
                 layer = getattr(item, "layer", None)
@@ -150,26 +145,17 @@ def extract_front_overlay(board, log: Optional[Callable[[str], None]] = None) ->
                 tp = _text_protos(src)
                 if tp:
                     texts.append(tp)
-            for pad in d.pads:
-                try:
-                    if F_MASK in list(pad.padstack.layers):
-                        mask_pads.append(pad)
-                except Exception:
-                    continue
     except Exception as e:
         if log:
             log(f"  Footprint graphics for the silkscreen unavailable: {e}")
     ov.silk.extend(text_strokes(board, texts, log))
-    if mask_pads:
-        try:
-            for poly in board.get_pad_shapes_as_polygons(mask_pads, F_MASK):
-                if poly is not None:
-                    ring = polyline_points(poly.outline)
-                    if _closed(ring):
-                        ov.mask_openings.append(ring)
-        except Exception as e:
-            if log:
-                log(f"  Solder-mask openings of the pads unavailable: {e}")
+    # front mask openings: the same rule as the thermal model (kicad.mask)
+    from kibsim.kicad.mask import board_mask_settings, mask_openings
+    polys, _exposed = mask_openings(board, "top", board_mask_settings(board), footprints=footprints, log=log)
+    for p in polys:
+        for g in getattr(p, "geoms", [p]):
+            if hasattr(g, "exterior"):
+                ov.mask_openings.append(np.asarray(g.exterior.coords, float))
     ov.silk = [np.asarray(p, dtype=np.float32) for p in ov.silk if len(p) > 1]
     ov.mask_openings = [np.asarray(p, dtype=np.float64) for p in ov.mask_openings]
     if log:

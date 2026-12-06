@@ -36,12 +36,28 @@ EMI/EMC and reliability are out of scope for now.
    (GND, power, even `Net-(J1-SHIELD)`). Options: (a) a list of allowed reference nets
    (GND by default), keeping the slot detection; (b) a forced reference layer per net.
    (a) is the more common need.
+4. **Series elements on the supply side** (issue noted 2026-12-06, not implemented). Today a series
+   element works only on the return side (low-side switch, shunt, fuse in the return path, chains
+   included). A part in the supply path (high-side switch, fuse or reverse-polarity MOSFET in +24V,
+   high-side shunt) splits the rail into an upstream and a downstream net. Proposal: build it on the
+   regulator / child-rail mechanism, as a "regulator" with output = input − I·R(T). Solve the upstream
+   net first, with the element's input pins as a load of the downstream current. Then solve the
+   downstream net, fed at the element's output pins at V(input pins) − I·R. The "+ Series" dialog
+   recognises from the nets which side the element is on. Tests against hand calculations; a high-side
+   variant in one test set.
+   *Workaround meanwhile:* declare the downstream net as its own rail with a source on the element's
+   output pins. On the upstream rail, add a load on its input pins with the downstream current, and
+   enter the element's I²R in the Thermal table by hand. The downstream voltage then misses the
+   upstream and element drops, and the element's power doesn't follow its temperature.
 
 ---
 
 ## 3. Electro-thermal
 
 ### 3.1 Findings on the test board `examples/heat_distribution/test_simple_ic_heatsink`
+
+*(Since renamed: `examples/heat_distribution/test_mosfet/base/`; the 8-variant comparison project is
+`examples/heat_distribution/test_mosfet/test_mosfet.kicad_pro`.)*
 
 Circuit: XT60 input J2 (+24V/GND) → output connector J1 (pin 1 +24V, pin 2 drain) →
 low-side MOSFET Q43 (TPQN3109M6N, TDSON-8, drain = exposed pad 5, source pins 1–3 to GND).
@@ -147,7 +163,10 @@ currents, §3.4 item 1 / §3.5) is still to come; the check stays useful for par
 
 ### 3.4 Improvements beyond the baseline (in order of usefulness for power boards)
 
-1. **Switch / series element** in the power tree (MOSFET, shunt, fuse, ideal diode, load switch):
+1. *(implemented 2026-12-05 for the return side – low-side switches, return shunts, chains; see
+   below. Still to do: the supply side – high-side switches, fuses and shunts in the supply path,
+   where the downstream net's voltage depends on the upstream one; validation-board structure.)*
+   **Switch / series element** in the power tree (MOSFET, shunt, fuse, ideal diode, load switch):
    two nets, pads on each side, a resistance. Completes the current path (drain net and GND
    carry the current: copper heating and drop) and computes I²R from the actual current.
    Fits the solver: currents are known in advance, so each net is solved with the current
@@ -164,6 +183,24 @@ Trade-off of constant powers (raised in the discussion): they do not follow the 
 (20 A → 25 A: 1.2 W stays 1.2 W instead of 1.9 W) nor temperature, and they cannot create the
 copper heating of a current path. Hence: constant power for everything not computed; computed
 losses for regulators and series elements.
+
+### 3.4b Series element – implementation notes (2026-12-05)
+
+- Model: `SeriesElement` per rail (`from_net/from_pads` → `to_net/to_pads`, `resistance_ohm` at 25 °C,
+  `temp_coeff` 1/K); `UnifiedLoad.return_net` (the net the load returns on, "" = the rail's return net).
+  Config: written only when used (older files unchanged).
+- Currents: each load returning on another net follows the chain of elements (`from_net` → `to_net`)
+  to the rail's return net (`element_currents`); every element carries the sum.
+- Solve: return net first (element `to_pads` inject their current, like load return pins; a load
+  returning elsewhere injects nothing at its own pins), then outwards: each net behind an element is
+  solved with the element's `from_pads` held at V(to pads) + I·R(T) and the loads' return pads (and
+  chained elements' to pads) injecting. Load voltage: V(supply pins) − V(return pins on its return net).
+- Thermal: I²·R(T) as the part's power ("series" origin), updated each coupling round from its junction
+  temperature (θJB given) or the board under its pads; an entered power overrides it (logged).
+- Completeness: a load returning through a chain that reaches a solved return net is complete; the
+  chain's nets join the current path; series-element parts are never flagged.
+- Validated on a fake board against hand calculations (GND, drain, supply drops within 5 %, copper
+  losses within 6 %, element drop and loss exact, R(T)); first board run: TH-09.
 
 ### 3.5 Schematic (SPICE) simulation as a data source – evaluated, sensible
 
@@ -196,7 +233,12 @@ Planned order: (1) baseline incl. CSV import (a first bridge: SPICE results → 
   resistance), **not negligible for radiation**: ε 0.85–0.95 (mask) vs 0.03–0.1 (bare copper,
   ENIG) / 0.1–0.2 (HASL). Masked areas cool ~1.5–2× better than exposed copper at the same
   temperature. Mask *under a heatsink* is in series: 25 µm over 1 cm² ≈ 1 K/W (significant vs a
-  θSA of a few K/W) – open the mask there. *Not yet modelled*: mask between a heatsink and copper.
+  θSA of a few K/W) – open the mask there. *Implemented (2026-12-06)*: a heatsink footprint pressed on
+  the board (paste / adhesive, no pads needed) touches it over its courtyard or outline; per cell mask
+  (stackup thickness, over-copper value) + interface (θCS or default paste) in series; the covered face
+  loses its air cooling; mask openings follow KiCad's rules (mask layer of the pads, margins, mask
+  graphics, tenting), shared with the display. Possible later: a second mask thickness over bare
+  laminate; temperature differences inside the heatsink (spreading in the block).
 - Heat spreads through **all copper of every net** (planes carry heat without carrying current).
 - Natural convection defaults: 8 W/m²K top, 4 W/m²K bottom of a horizontal board.
 - Coupling converged in 2 iterations on the powermeter board; thermal run 7–12 s (PyPardiso).
@@ -261,3 +303,45 @@ first; the field solver is its engine.
   installing from GitHub.
 - Rename or hide the impartGUI fallback.
 - AC PDN: plane impedance vs frequency, decoupling capacitor models (C, ESR, ESL).
+
+---
+
+## 8. User interface – requested improvements
+
+- **Change a power-tree item's role in place** (requested 2026-12-05): a dropdown on each item to switch
+  it between *source* and *load* (later also *series element*), keeping its component, pins and return
+  pins, instead of removing it and creating it again. Came up when the test board's connectors were
+  renamed (input J2 → J1, output J1 → J2) and the source and load had to be recreated by hand.
+  Notes for the implementation: the value means something different per role (a source's voltage
+  comes from the rail, a load has a current), so switching to *load* needs a current (ask, or keep the
+  last one); the pins must stay on the rail's net; the item moves between the rail's source and load
+  lists in the config.
+
+- **Stale and ineffective power-tree entries are shown without any warning** (question 2026-12-05:
+  "why is J2 showing in the GND rail properties?"). Found on the test board's config (saved 18:56):
+  the GND rail holds a load *J2, 20 A, pin 1, return pin 1*. It was not there at the TH-08 run (~18:35,
+  GND rail empty), so it was added in between – KiBSim adds loads only through *+ Load* and
+  *Auto-add loads…*, never on its own. Two problems hide behind it:
+  1. *Ineffective:* GND is the return net of +24V, and a return net's own sources/loads are ignored
+     (only a log note says so). The GND properties still list them as if they did something.
+  2. *Stale after renaming:* it was entered when J2 was the input connector (pin 1 = GND); after the
+     renaming J2 is the output (pin 1 = +24V), but the entry keeps pointing at "J2". The config stores
+     references, not parts, so a renamed board silently changes what entries point at (the +24V
+     source and load were affected the same way).
+  Improvements: (a) on loading the config and before a run, check every power-tree item against the
+  board – component exists, its pins exist and are on the rail's net (return pins on the return net) –
+  and mark failing items in the list (red, with the reason) plus a warning; (b) on a rail used as a
+  return net, grey out its own items with "ignored: GND is the return net of +24V" (or don't offer
+  *+ Source* / *+ Load* there); (c) optionally offer to remap references after a renaming (by footprint
+  position or symbol UUID, which survive the renaming).
+
+- **Thermal tab: components are added by typing their reference** (question 2026-12-05: "why does Q1
+  need to be added by reference designator? Wasn't it a list of possible devices before?"). The list
+  the user remembers is the power tree's (*+ Source* / *+ Load*: a dialog listing the components on the
+  rail's net, then their pads). The Thermal tab's *Add component…* was built as a plain text prompt
+  (`QInputDialog`), and *Add power-tree parts* only adds regulators and loads – so a part outside the
+  power tree, like the MOSFET, has to be typed. Improvement: a picker listing every footprint of the
+  board (reference, value, footprint name), with a filter, multi-select, parts already in the table
+  marked, and the parts flagged by the completeness check (and power-relevant ones: Q, D, U, L, F,
+  R, K, T) listed first. The footprint data is already read for the completeness check
+  (`thermal.board.read_footprints`).

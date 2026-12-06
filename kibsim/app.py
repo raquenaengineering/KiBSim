@@ -9,6 +9,7 @@ import kipy.board
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from kibsim import startlog
 from kibsim.ui.start_window import StartWindow
 from kibsim.version import get_full_version
 
@@ -50,7 +51,10 @@ def main():
     while True:
         board, project, error = _connect(socket_path, early_log)
         if board is not None:
+            startlog.record("connected", f"board {getattr(board, 'name', '?')}"
+                            + (f", project {project.name}" if project is not None and project.name else ""))
             break
+        startlog.record("no board", error)
         answer = QMessageBox.warning(
             None, "KiBSim: no board",
             "KiBSim could not reach a board in KiCad.\n\n"
@@ -60,6 +64,7 @@ def main():
             QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
             QMessageBox.StandardButton.Retry)
         if answer != QMessageBox.StandardButton.Retry:
+            startlog.record("gave up", "no board; the user closed the message")
             return
 
     _run_app(app, board, project, initial_logs, early_log, logger)

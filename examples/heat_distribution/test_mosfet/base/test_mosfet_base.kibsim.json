@@ -1,0 +1,47 @@
+{
+  "version": "1.0",
+  "rails": [
+    {
+      "net_name": "+24V",
+      "nominal_voltage": 24.0,
+      "return_net_name": "GND",
+      "sources": [],
+      "loads": [],
+      "child_regulators": []
+    },
+    {
+      "net_name": "GND",
+      "nominal_voltage": 0.0,
+      "return_net_name": "",
+      "sources": [],
+      "loads": [],
+      "child_regulators": []
+    }
+  ],
+  "dc": {
+    "scale_range_pct": 5.0,
+    "scale_auto": false,
+    "electrothermal": false
+  },
+  "thermal": {
+    "settings": {
+      "ambient_c": 25.0,
+      "h_conv_top": 8.0,
+      "h_conv_bottom": 4.0,
+      "eps_mask": 0.9,
+      "eps_copper": null,
+      "k_dielectric_xy": 0.8,
+      "k_dielectric_z": 0.3,
+      "k_mask": 0.25,
+      "grid_mm": 0.5,
+      "plating_mm": 0.025,
+      "coupling": true,
+      "max_coupling_iterations": 8,
+      "tolerance_c": 0.1,
+      "loads_dissipate_default": false,
+      "heatsink_contact_k_w": 0.1
+    },
+    "cooling_preset": "Still air, board horizontal",
+    "components": []
+  }
+}

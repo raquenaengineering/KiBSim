@@ -52,6 +52,7 @@ class ThermalSystemResult:
     findings: list = field(default_factory=list)              # completeness check (thermal.completeness)
     passed_on_w: Dict[str, float] = field(default_factory=dict)   # loads whose power is not heat here
     footprints: Dict[str, list] = field(default_factory=dict)     # ref -> [(layer, x0, y0, x1, y1)] of its pads
+    heatsinks: list = field(default_factory=list)   # heatsinks pressed on the board: {ref, layer, rings, t, removed_w}
 
     # The DC window's helpers (calibration, rail tabs) look at these
     @property
@@ -69,6 +70,30 @@ class ThermalSystemResult:
     @property
     def board_overlay(self):
         return self.dc.board_overlay
+
+
+def contact_warnings(tb, ref, contact):
+    """What a heatsink pressed on the board over an area touches that it should not: exposed copper
+    of several nets (shorted through the heatsink, or a conductive paste) and through-hole pads (their
+    soldered leads stick out: the heatsink cannot sit flat there). The model still assumes full contact."""
+    if not contact:
+        return []
+    geom = contact["geom"]
+    hits = [p for p in (tb.exposed_pads or {}).get(contact["side"], []) if p.polygon.intersects(geom)]
+    out = []
+    nets = sorted({p.net for p in hits if p.net})
+    if len(nets) >= 2:
+        out.append(f"{ref}: its contact area touches exposed copper of {len(nets)} nets ({', '.join(nets)}): "
+                   f"they would be shorted through the heatsink - use an insulating interface, or keep the contact "
+                   f"face (its courtyard) off the open pads.")
+    tht = sorted({f"{p.ref}.{p.number}" if p.number else f"{p.ref} (mounting)"
+                  for p in hits if p.through_hole})
+    if tht:
+        shown = ", ".join(tht[:8]) + (", ..." if len(tht) > 8 else "")
+        out.append(f"{ref}: its contact area covers through-hole pads ({shown}): their soldered leads stick out, "
+                   f"so the heatsink cannot sit flat there (the model assumes full contact) - draw the real "
+                   f"contact face as the footprint's courtyard.")
+    return out
 
 
 def component_powers(rails, loads_dissipate=False, load_power=None, passed_on=None, element_temps=None):
@@ -293,6 +318,9 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
             continue
         if entry["note"]:
             warnings.append(f"{ref}: {entry['note']}")
+        for text in contact_warnings(tb, ref, entry.get("contact")):
+            warnings.append(text)
+            log(f"WARNING: {text}")
 
     # Series elements: their I² R(T) follows the temperature each round (unless a power was entered)
     series_entries = {e["comp"].ref: e for e in model.components
@@ -364,7 +392,8 @@ def run_electrothermal(board, rails, grid_mm, settings: ThermalSettings, compone
         component_w=sum(e["power"] for e in model.components), to_air_w=sol.to_air_w, t_max=sol.t_max,
         t_max_at=(model.layers[layer_k], model.x0 + i * model.h, model.y0 + j * model.h), converged=converged,
         eps_copper=model.eps_copper_used, finish=tb.finish, stack_source=stack_source, warnings=warnings,
-        findings=list(report.findings), passed_on_w=dict(passed_on), footprints=footprint_boxes(tb))
+        findings=list(report.findings), passed_on_w=dict(passed_on), footprints=footprint_boxes(tb),
+        heatsinks=sol.heatsinks())
     if not result.dc.stackup:
         result.dc.stackup = GeometryExtractor(board).get_board_stackup()
     if not result.dc.board_outline:

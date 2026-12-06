@@ -43,6 +43,18 @@ IDs: `DC-nn` (DC Drop), `IMP-nn` (Trace Impedance), `TH-nn` (Electro-thermal), `
 | TH-06 | 2026-12-05 | test_simple_ic_heatsink | With / without an In1.Cu plane | ⏳ |
 | TH-07 | 2026-12-05 | test_simple_ic_heatsink | Internal plane floating vs connected to GND | ⏳ |
 | TH-08 | 2026-12-05 | test_simple_ic_heatsink | Second 5 mm +24V track on B.Cu | ✅ |
+| TH-09 | 2026-12-05 | test_simple_ic_heatsink (renamed parts) | First run with the series element: full 20 A loop | ✅ (mechanism) / ℹ️ |
+| TH-10 | 2026-12-05 | test_mosfet (8 copies) | The 8 layout variants in one run | ✅ |
+| TH-11 | 2026-12-06 | test_mosfet (8 copies) | Copper 35 → 70 µm on all layers | ✅ |
+| TH-12 | 2026-12-06 | test_heatsink_base | Heatsink pressed on the bottom (paste); mask openings fix | ✅ |
+| TH-13 | 2026-12-06 | test_heatsink (4 copies) | Heatsink sensitivity: θSA × contact (θCS) | ✅ |
+| TH-14 | 2026-12-06 | chlorinator | Full power tree from datasheets: 12 V → 20 A cell output | ℹ️ / ⏳ |
+| TH-15 | 2026-12-06 | chlorinator | Operating point 15 V in, 12 V × 20 A out (240 W) | ℹ️ / ⏳ |
+
+> **Board note (2026-12-05):** `test_simple_ic_heatsink` (TH-02…TH-09, name kept above as it was when
+> tested) is now `examples/heat_distribution/test_mosfet/base/test_mosfet_base`. The comparison set
+> `examples/heat_distribution/test_mosfet/test_mosfet.kicad_pro` has it 8 times with layout variants 01–08
+> (see its README); new thermal entries refer to those copies (01 = the TH-09 board with a 2 mm GND track).
 
 ---
 
@@ -212,6 +224,185 @@ IDs: `DC-nn` (DC Drop), `IMP-nn` (Trace Impedance), `TH-nn` (Electro-thermal), `
   coupling 45.6, 47.4, 47.6, 47.6 °C (4 rounds).
 - **Conclusion:** consistent: the rise above ambient falls from 57.6 °C (TH-05) to 22.6 °C – a bit
   more than half, because the loss halves and its self-heating feedback shrinks with it.
+
+### TH-09: First run with the series element – the full 20 A loop  ✅ / ℹ️
+- **Date / board:** 2026-12-05, `test_simple_ic_heatsink`, parts renamed: **J1 = input** (was J2),
+  **J2 = output** (was J1), **Q1 = MOSFET** (was Q43). Board at this time: one 5 mm +24V track on F.Cu;
+  GND from J1.1 to Q1's source pins as a single 2 mm × ~12.9 mm track on F.Cu (no F.Cu GND pour any
+  more; GND zones on B.Cu and In2.Cu reached only through J1's through-hole pin and one via).
+- **Setup (in memory, the project's config not changed):** +24V source J1 pin 2 (return pin 1, GND);
+  load J2 pin 1, 20 A, returning on `Net-(J2-Pin_2)` (drain) through pin 2; series element Q1 from the
+  drain (pin 5) to GND (pins 1–3), R_DS(on) 1.4 mΩ at 25 °C, +0.5 %/K; thermal table Q1 θJB 2.2 K/W,
+  Tj max 150 °C, power computed; J1, J2 0.5 W each; grid 0.5 mm, coupling on.
+- **Result:** the current now flows round the whole loop: copper +24V 1.59 W, **drain net 0.42 W,
+  GND 2.17 W** (were 0 W); Q1 **1.24 W computed** (20 A, R_DS(on) 3.11 mΩ at 269 °C, drop 62 mV);
+  J2 sees 23.73 V (supply −79 mV, return +192 mV); completeness check: nothing missing.
+  Hottest **298.7 °C** at (56.5, 43.5) mm on F.Cu – the middle of the 2 mm GND track; Q1 junction
+  269 °C, **over Tj max by 119 °C**; 6 coupling rounds.
+- **Conclusion:** the series element works as intended (GND and drain carry the current, Q1's loss is
+  computed and follows its temperature). The temperature itself is a design finding: the 2 mm GND return
+  carries the 20 A alone (~3.1 mΩ, 1.24 W cold, 2.2 W hot), as the 2 mm +24V track did in TH-03. Note: the
+  linear R_DS(on) temperature coefficient is extrapolated far beyond 150 °C here – values above Tj max
+  are only meaningful as "far too hot".
+
+### TH-10: test_mosfet – the 8 layout variants in one run  ✅
+- **Date / board:** 2026-12-05, `examples/heat_distribution/test_mosfet` (8 separate 60 × 20 mm boards,
+  variants 01–08, see its README). My run through the API with the project's saved config.
+- **Setup:** config as generated: per copy 20 A, Q{n}01 series element 1.2 mΩ +0.5 %/K, power computed,
+  θJB 2.2 K/W; J{n}01/J{n}02 0.1 W; grid 0.5 mm, coupling on. 71 s, 7 coupling rounds, converged.
+- **Result (Q junction / Q power / GND copper loss):**
+
+  | Copy | Change | Q Tj | Q power | GND copper |
+  |---|---|---|---|---|
+  | 01 | baseline, GND 2 mm | 317.7 °C | 1.18 W | 2.40 W |
+  | 02 | GND 5 mm | 227.4 °C | 0.97 W | 0.77 W |
+  | 03 | + GND plane F.Cu | 152.7 °C | 0.79 W | 0.36 W |
+  | 04 | + GND plane B.Cu | 141.4 °C | 0.76 W | 0.31 W |
+  | 05 | + In1/In2 GND planes | 128.2 °C | 0.73 W | 0.28 W |
+  | 06 | + second +24V track (B.Cu) | 104.1 °C | 0.67 W | 0.26 W |
+  | 07 | + LOAD_N on B.Cu, vias | 91.0 °C | 0.64 W | 0.14 W |
+  | 08 | as 07, polygons | 90.9 °C | 0.64 W | 0.14 W |
+
+  Hottest point 357.3 °C on copy 01's 2 mm GND track. The separate outlines keep the copies independent
+  (heat does not cross the 10 mm gaps).
+- **Conclusion:** every step lowers the temperatures, in the expected order; the largest steps are the GND
+  track width (01→02) and the first GND plane (02→03). 08 equals 07, as expected for polygons of the tracks'
+  own outline. Copy 01 is hotter than in the user's TH-09-style run (246 °C) because the temperature
+  coefficient (+0.5 %/K) and the computed Q power are used here. Also checked: the new front silkscreen and
+  solder-mask overlays on this result (2D maps and 3D view).
+
+### TH-11: test_mosfet – copper 35 → 70 µm on all layers  ✅
+- **Date / board:** 2026-12-06, `examples/heat_distribution/test_mosfet`, stackup changed by the user to
+  70 µm on F.Cu, In1.Cu, In2.Cu and B.Cu (read from the saved board file); otherwise as TH-10.
+- **Observed (user, in KiCad):** Q801 about 20 °C cooler than at 35 µm.
+- **Simulated (my run, same config as TH-10):** 50 s, 6 coupling rounds, converged.
+
+  | Copy | Q Tj 35 µm | Q Tj 70 µm | Δ | copper loss 35 → 70 µm |
+  |---|---|---|---|---|
+  | 01 | 317.7 °C | 195.7 °C | −122 | 4.48 → 1.75 W |
+  | 02 | 227.4 °C | 152.3 °C | −75 | 2.66 → 1.14 W |
+  | 03 | 152.7 °C | 98.9 °C | −54 | 2.02 → 0.90 W |
+  | 04 | 141.4 °C | 94.8 °C | −47 | 1.93 → 0.88 W |
+  | 05 | 128.2 °C | 89.5 °C | −39 | 1.86 → 0.86 W |
+  | 06 | 104.1 °C | 78.2 °C | −26 | 1.10 → 0.54 W |
+  | 07 | 91.0 °C | 72.0 °C | −19 | 0.86 → 0.42 W |
+  | 08 | 90.9 °C | 71.9 °C | −19.0 | 0.86 → 0.42 W |
+
+  Hottest point 357.3 → 194.9 °C.
+- **Hand check (copy 08):** heat 1.70 W → 1.21 W (copper losses halve with half the resistance; Q 0.64 →
+  0.59 W as its R_DS(on) follows the lower temperature; connectors 0.2 W). Both faces to the air
+  ≈ 0.03 W/K (convection 8 + 4 W/m²K, radiation ≈ 6.7 W/m²K per face, 2 × 12 cm²): mean rise ≈ 56 → 40 K,
+  i.e. ≈ 16 K less; the rest (3–4 K) is the better spreading under Q in twice the copper. Expected Tj
+  ≈ 25 + 40 + ~5 + 1.3 ≈ 71 °C, simulated 71.9 °C.
+- **Conclusion:** the ~20 °C at Q801 is correct. Thicker copper helps most where copper losses dominate
+  (copy 01: −122 °C), least where the heat is mostly the MOSFET's own (07/08).
+
+### TH-12: test_heatsink_base – heatsink pressed on the bottom, mask openings fix  ✅
+- **Date / board:** 2026-12-06, `examples/heat_distribution/test_heatsink` (the circuit of test_mosfet
+  copy 02: GND track 5 mm, no planes, 35 µm, 4 layers) with HS1, a 100 × 100 mm finned aluminium block
+  footprint on B.Cu without pads (only a Dwgs.User rectangle and a 3D model), glued with paste.
+- **Setup (my run, config written for this test):** 20 A, Q1 series element 1.2 mΩ +0.5 %/K, power
+  computed, θJB 2.2; J1/J2 0.1 W; HS1 role heatsink, θSA 1.5 K/W (typical, no datasheet value yet),
+  θCS empty → paste 50 µm at 1 W/m·K; mask 10 µm (stackup) at 0.25 W/m·K; grid 0.5 mm, coupling on.
+- **Mask openings (fix):** before, openings came from pads with copper on the outer layer: Q1's
+  copper-only drain pad counted as open and its separate mask-only pad was missed (top 95.9 mm²,
+  correct 94.3 mm²). Now pads with the mask layer, margins, mask graphics and untented vias, shared
+  with the display: top 19 openings (94.3 mm²), bottom the XT60 through-hole pads (71.3 mm²).
+- **Result:**
+
+  | | without HS1 | with HS1 |
+  |---|---|---|
+  | Q1 junction | 227.3 °C | 59.9 °C |
+  | Q1 power | 0.97 W | 0.56 W |
+  | Copper losses | 2.65 W | 1.75 W |
+  | Hottest point (F.Cu, under Q1) | 226.5 °C | 59.3 °C |
+  | J1 / J2 (board under pads) | 155.7 / 170.3 °C | 32.0 / 32.9 °C |
+
+  HS1: 28.5 °C, removes 2.35 W of the 2.51 W; contact 1200 mm² (the whole bottom), 94 % under mask,
+  θCS 0.042 K/W, board to heatsink 0.072 K/W. Without HS1 the result equals TH-10 copy 02 (227.4 °C).
+- **Hand checks:** heatsink 25 + 2.35 × 1.5 = 28.5 °C ✓; board to heatsink: paste 0.050 mm / 1 W/mK
+  = 5.0e-5 K·m²/W plus mask 0.010 / 0.25 = 4.0e-5 → 9.0e-5 / 12 cm² = 0.075 K/W where covered, 0.042
+  where open (6 %) → 0.072 K/W ✓; heat balance 1.75 + 0.56 + 0.2 = 2.51 W in = out ✓. The rest of the
+  rise (≈ 31 K to Q1) is the 1.44 mm of laminate under the hot copper, spreading only in 35 µm copper.
+- **Warnings (correct):** the contact area touches exposed copper of +24V, GND, LOAD_N (shorts through
+  the block) and covers the XT60 through-hole pads (leads stick out: no flat contact). The model assumes
+  full contact; the real contact face should be drawn as HS1's courtyard.
+- **Conclusion:** model and mask fix behave as intended. The design needs an insulating interface or a
+  contact face clear of the connectors before these numbers apply.
+
+### TH-13: test_heatsink – heatsink sensitivity (θSA × contact)  ✅
+- **Date / board:** 2026-12-06, `examples/heat_distribution/test_heatsink/test_heatsink.kicad_pro`
+  (4 copies: 01 no heatsink, 02 heatsink only, 03 + GND planes on all 4 layers, 04 as 03 + 16 vias in
+  Q1's drain pad onto LOAD_N copper on B.Cu); each heatsink's courtyard is its contact face, with holes
+  1 mm around the connectors' through-hole pads.
+- **Question (user):** the heatsink's effect looks too large – realistic?
+- **Setup:** the project's saved settings (by the user): ambient 35 °C, default paste 200 µm at 1 W/mK,
+  grid 0.2 mm; 20 A, Q series element 1.2 mΩ +0.5 %/K, θJB 2.2. Swept on all heatsinks: θSA 1.5 / 3 / 5
+  K/W × θCS paste (0.20 K/W) / 1 / 3 K/W. About 80 s per run, all converged in 6 rounds.
+- **Result (Q junction; copy 01 without heatsink: 239.2 °C in every run):**
+
+  | θSA | θCS | 02 | 03 | 04 | heatsink (02) |
+  |---|---|---|---|---|---|
+  | 1.5 | paste | 79.3 | 58.9 | 48.9 | 38.6 |
+  | 1.5 | 1 | 84.6 | 61.0 | 52.6 | 38.6 |
+  | 1.5 | 3 | 96.0 | 65.6 | 58.3 | 38.6 |
+  | 3 | paste | 83.1 | 62.0 | 52.0 | 42.1 |
+  | 3 | 1 | 88.4 | 64.0 | 55.6 | 42.1 |
+  | 3 | 3 | 99.7 | 68.5 | 61.2 | 42.1 |
+  | 5 | paste | 88.0 | 65.9 | 55.9 | 46.7 |
+  | 5 | 3 | 104.5 | 72.3 | 64.9 | 46.5 |
+
+- **Hand checks:** heatsink = ambient + removed × θSA (35 + 2.41 × 1.5 = 38.6 °C; 35 + 2.38 × 3 = 42.1 °C);
+  contact 984 mm² (1200 minus the holes; no short / through-hole warnings); board to heatsink 0.244 K/W
+  = 200 µm paste + 10 µm mask over 984 mm².
+- **Conclusion:** the benefit is robust (copy 02 at 79–105 °C vs 239 °C). The contact quality matters more
+  than θSA (θCS 0.2 → 3 K/W: +15–17 °C; θSA 1.5 → 5: +9 °C), amplified by the copper's and Q's resistance
+  rising with temperature. Planes (−20–30 °C) and the vias under Q1 (−7–10 °C) matter as much and make
+  the result less sensitive to the contact. The large effect comes mostly from how poor the board is
+  without a heatsink. Next: a measurement at a safe current (thermocouples on Q1, board, heatsink) to pin
+  the real contact and θSA.
+
+### TH-14: chlorinator – full power tree from datasheets, 20 A cell output  ℹ️ / ⏳
+- **Date / board:** 2026-12-06, `isv/pcb/pcb_chlorinator/pcb/chlorinator.kicad_pro` (config
+  `chlorinator.kibsim.json`, written from the board read over IPC; the project itself untouched).
+- **Setup:** J7 12 V → F1 → +12V → U4 (TPS62932) +3V3 (U1 0.25 A, U3 12 mA) and U5 (LT3741 sync buck,
+  Q2∥Q6 / Q3∥Q7, L2) → L_OUT → R12 2.5 mΩ → VCI → Q42 (PMOS) → OUT_P → J5 cell 20 A → OUT_N → Q43 series
+  element (3 mΩ at 25 °C, +0.5 %/K) → GND. 20 A = LT3741 full scale (I = V_CTRL1 / (30·R_S), CTRL1 1.5 V);
+  VCI 6.0 V (FB divider limit 6.07 V). Supply-side series parts (F1, R12, Q42) are modelled as LINEAR
+  "regulators" whose output rail's nominal voltage is lower by I·R, so the loss lands on the part
+  ((V_in − V_out)·I) – the workaround until the supply-side series element (roadmap §3.4 item 1).
+  Converter losses entered per part (Q2/Q6 1.4 W, Q3/Q7 0.25 W, D6 0.1 W, L2 1.0 W, U5 0.45 W), η 0.96.
+  θJB from datasheets (SP30N06GNK 4.5, BSC011N03LSI 1.3, QN3109M6N 2.2, DFLS240L 5, TPS62932 19.3 K/W;
+  LT3741 10 K/W and the unnamed PMOS 1.5 K/W estimated). Ambient 40 °C, still air, grid 0.25 mm.
+- **Expected:** a working full-loop run with no completeness findings; ~12–13 W on the board.
+- **Result:** converged in 4 rounds (79 s); components 12.6 W, copper 0.62 W; T max 118.5 °C (F.Cu, at
+  Q42/Q43). Q42 Tj 120.6, Q43 Tj 118.9 (R 4.41 mΩ at 119 °C, 1.76 W), Q6 110.1, Q2 107.4, R12 107.9,
+  L2 101.6, U5 98.8 °C; **J5 110.4 °C (> 105 °C)**; U1 83.3 °C (85 °C module limit). J5 sees 5.78 V
+  (−99 mV: Q43 drop 88 mV dominates). No completeness findings.
+- **Conclusion / action:** the series element + LINEAR-hop workaround completes the whole current path on
+  a real board. At 20 A / 40 °C the board runs hot overall (~80–120 °C): the output connector and the
+  ESP32 are at their limits. Open: the PMOS part number (Q41/Q42 "ND004PG" has no datasheet), Q43's
+  R_DS(on) at V_GS 3.3 V (gate driven straight from the ESP32), the real cell current/voltage – then a
+  measurement.
+
+### TH-15: chlorinator – 15 V in, 12 V × 20 A out  ℹ️ / ⏳
+- **Date / board:** 2026-12-06, chlorinator (as TH-14).
+- **Question (user):** is 20 A / 6 V the worst case? → For the output side (R12, H-bridge, J5, OUT copper)
+  only the current counts (I²R), so 20 A is the worst case at any voltage; for the converter and input
+  side the output power counts, and 6 V was only the old FB divider's limit. New point requested: the
+  voltage-limit divider changed for 12 V, input 15 V.
+- **Setup:** VIN 15 V; VCI 12 V (LT3741 allows up to VIN − 2 = 13 V), 20 A; D = 0.8. Recomputed: Q2/Q6
+  2.0 W (conduction 1.28 + switching 0.63 + Coss 0.07), Q3/Q7 0.2 W, U5 0.55 W (gate drive from 15 V),
+  Q42 5 mΩ hot (V_GS now −12 V) → OUT_P 11.90 V / 2.0 W; η U5 0.97 (placed losses give 0.975; ~1.3 W left
+  for input-capacitor ripple, 8 A rms, and gate resistors), U4 0.84; input 16.76 A → +12V net 14.92 V, F1
+  1.34 W, J7 0.56 W.
+- **Result:** converged in 4 rounds (80 s); components 14.6 W, copper 0.77 W; T max 122.0 °C. Q6 Tj 125.3,
+  Q43 124.0 (4.49 mΩ, 1.79 W), Q42 123.7, Q2 122.3, R12 114.0, L2 108.9, U5 106.6 °C; **J5 115.4 °C** and
+  **U1 89.2 °C** above their limits (105 / 85 °C); J7 102.6 °C, close. J5 sees 11.80 V (−102 mV).
+- **Conclusion / action:** the input current (16.8 A) matches the schematic's "up to 17 A" note. At this
+  point the input side is at its limits as well: a 20 A ATO fuse at 84 % load (blade fuses are usually
+  derated to ~75–80 %), and the 3557-2 holder rated 20 A; SMBJ15A on VIN has its 15 V standoff exactly at
+  the input voltage (leakage rises; worse with a supply above 15 V). Open items as TH-14.
 
 ---
 

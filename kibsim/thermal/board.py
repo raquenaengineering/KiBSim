@@ -4,8 +4,10 @@
   through planes and pours that carry no current in the DC model;
 * the board outline (Edge.Cuts) as a polygon;
 * plated barrels: vias and through-hole pads (drill, layers);
-* solder-mask openings per side: pads with copper on that outer layer, and shapes drawn
-  on F.Mask / B.Mask;
+* solder-mask openings per side, as KiCad makes them (kicad.mask: pads with the mask layer,
+  their margins, mask graphics, untented vias), and the pads exposed by them;
+* the graphics of every footprint (a heatsink footprint without pads touches the board over
+  its outline);
 * pads and approximate body area of every footprint, and its Thermal_* fields;
 * the copper finish (Board Setup), for the emissivity of exposed copper.
 """
@@ -20,7 +22,7 @@ from shapely.ops import polygonize, unary_union
 from kibsim.kicad.extractor import GeometryExtractor, _kicad_polygon_to_shapely, to_mm
 from kibsim.kicad.outline import arc_points, extract_board_outline, shape_to_polylines
 from kibsim.kicad.padstack import copper_diameter_mm, drill_diameter_mm
-from kibsim.thermal.model import ComponentThermal, ThermalBoard
+from kibsim.thermal.model import ComponentThermal, ThermalBoard, even_odd_area
 
 try:
     from kipy.proto.board.board_types_pb2 import BoardLayer
@@ -70,22 +72,7 @@ def outline_polygon(polylines):
     """The board formed by the Edge.Cuts polylines, or None: every separate outline (a panel of
     boards side by side gives a MultiPolygon), with closed outlines inside an outline as cut-outs
     and outlines inside a cut-out as boards again (even-odd nesting)."""
-    lines = [LineString(p) for p in polylines if len(p) >= 2]
-    if not lines:
-        return None
-    faces = list(polygonize(unary_union(lines)))
-    if not faces:
-        return None
-    shells = [Polygon(f.exterior) for f in faces]
-    boards = []
-    for i, f in enumerate(faces):
-        pt = f.representative_point()
-        depth = sum(1 for j, s in enumerate(shells) if j != i and s.contains(pt))
-        if depth % 2 == 0:
-            boards.append(f)
-    if not boards:
-        return max(faces, key=lambda p: p.area)
-    return boards[0] if len(boards) == 1 else unary_union(boards)
+    return even_odd_area(polylines)
 
 
 def _ref_of(gv, fp):
@@ -136,6 +123,21 @@ def read_footprints(board):
         if comp is not None:
             fields[ref] = comp
     return pad_nets, fields
+
+
+def _footprint_graphics(fp, bottom_cu):
+    """(side, [(layer, polyline)]) of a footprint's graphics: the outline of a heatsink footprint
+    without pads (its contact area) comes from them."""
+    try:
+        side = "bottom" if bottom_cu is not None and getattr(fp, "layer", None) == bottom_cu else "top"
+        items = []
+        for sh in getattr(fp.definition, "shapes", []):
+            for pl in shape_to_polylines(sh):
+                if len(pl) >= 2:
+                    items.append((getattr(sh, "layer", None), np.asarray(pl, float)))
+        return side, items
+    except Exception:
+        return "top", []
 
 
 def footprint_boxes(tb):
@@ -197,8 +199,11 @@ def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, 
     # pads: copper, mask openings, through-hole barrels, per-footprint lists
     pads_by_ref, body_area, fields_by_ref, pad_nets = {}, {}, {}, {}
     net_pads, pad_owner = [], []
-    for fp in ex._get_board_items('footprints'):
+    footprints = list(ex._get_board_items('footprints') or [])
+    graphics = {}
+    for fp in footprints:
         ref = _ref_of(gv, fp)
+        graphics[ref] = _footprint_graphics(fp, bottom_cu)
         pads = gv(fp, 'pads')
         if pads is None:
             pads = gv(gv(fp, 'definition'), 'pads', []) or []
@@ -218,14 +223,9 @@ def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, 
             fields_by_ref[ref] = comp
     # _pad_polygons groups by layer; map each polygon back to its footprint by pad identity
     owner_of = {id(p): ref for (p, _l), ref in zip(net_pads, pad_owner)}
-    mask_open = {"top": [], "bottom": []}
     for lid, poly, pad in ex._pad_polygons(net_pads, with_pad=True):    # one request per layer
         shapes[lid].append(poly)
         pads_by_ref.setdefault(owner_of.get(id(pad), ""), []).append((lid, poly))
-        if lid == top_cu:
-            mask_open["top"].append(poly)
-        if lid == bottom_cu:
-            mask_open["bottom"].append(poly)
     for ref, plist in pads_by_ref.items():
         u = unary_union([p for _l, p in plist])
         minx, miny, maxx, maxy = u.bounds
@@ -244,17 +244,14 @@ def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, 
                 if p is not None and not p.is_empty:
                     shapes[lid].append(p)
 
-    # graphic shapes on the mask layers (openings drawn by hand)
-    try:
-        for sh in board.get_shapes():
-            side = {F_MASK: "top", B_MASK: "bottom"}.get(getattr(sh, "layer", None))
-            if side is None:
-                continue
-            for pl in shape_to_polylines(sh):
-                if len(pl) >= 4 and np.allclose(pl[0], pl[-1]):
-                    mask_open[side].append(Polygon(pl).buffer(0))
-    except Exception as e:
-        log(f"  Mask-layer shapes unavailable: {e}")
+    # solder-mask openings, the same as the display's (pads with the mask layer, margins,
+    # mask graphics, untented vias)
+    from kibsim.kicad.mask import board_mask_settings, mask_openings
+    msettings = board_mask_settings(board)
+    mask_open, exposed = {}, {}
+    for side in ("top", "bottom"):
+        polys, exposed[side] = mask_openings(board, side, msettings, footprints=footprints, log=log)
+        mask_open[side] = polys
 
     copper = {lid: unary_union(s) for lid, s in shapes.items() if s}
     outline = outline_polygon(extract_board_outline(board, log))
@@ -272,7 +269,8 @@ def extract_thermal_board(board, extractor: Optional[GeometryExtractor] = None, 
 
     tb = ThermalBoard(stack=stack, copper=copper, outline=outline, holes=holes,
                       mask_open={k: unary_union(v) if v else None for k, v in mask_open.items()},
-                      pads=pads_by_ref, body_area_mm2=body_area, finish=finish, pad_nets=pad_nets)
+                      pads=pads_by_ref, body_area_mm2=body_area, finish=finish, pad_nets=pad_nets,
+                      footprint_graphics=graphics, exposed_pads=exposed)
     log(f"Thermal board: {len(copper)} copper layers, {len(holes)} plated holes, {len(pads_by_ref)} footprints, "
         f"finish '{finish or 'unknown'}'.")
     return tb, fields_by_ref, stackup.get("stack_source", "")
